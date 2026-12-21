@@ -47,6 +47,28 @@ void LivePipWindow::PaintWindow(HDC hdc) noexcept {
         return;
     }
 
+    // Offscreen double-buffer: compose entire frame in memory DC, then atomically BitBlt once
+    // to eliminate all single-buffer FillRect/StretchBlt flicker at 30fps!
+    if (!paint_back_dc_.IsValid()) {
+        paint_back_dc_.Reset(::CreateCompatibleDC(hdc));
+    }
+    if (!paint_back_bmp_.IsValid() || paint_back_size_.width != cw || paint_back_size_.height != ch) {
+        paint_back_bmp_.Reset(::CreateCompatibleBitmap(hdc, cw, ch));
+        paint_back_size_ = PhysicalSize{cw, ch};
+    }
+
+    if (paint_back_dc_.IsValid() && paint_back_bmp_.IsValid()) {
+        HGDIOBJ old_bmp = ::SelectObject(paint_back_dc_.Get(), paint_back_bmp_.Get());
+        PaintContentToDc(paint_back_dc_.Get(), cw, ch);
+        ::BitBlt(hdc, 0, 0, cw, ch, paint_back_dc_.Get(), 0, 0, SRCCOPY);
+        ::SelectObject(paint_back_dc_.Get(), old_bmp);
+    } else {
+        PaintContentToDc(hdc, cw, ch);
+    }
+}
+
+void LivePipWindow::PaintContentToDc(HDC target_dc, int cw, int ch) noexcept {
+    const RECT rc{0, 0, cw, ch};
     COLORREF border_rgb = RGB(20, 184, 166);
     if (source_state_ == PipSourceState::kSourceMinimized) {
         border_rgb = RGB(245, 158, 11);
@@ -54,21 +76,23 @@ void LivePipWindow::PaintWindow(HDC hdc) noexcept {
         border_rgb = RGB(100, 116, 139);
     }
 
-    UniqueBrush bg_brush(::CreateSolidBrush(RGB(18, 22, 29)));
-    ::FillRect(hdc, &rc, bg_brush.Get());
-
     const RECT inner_rc{
         kBorderThicknessPx,
         kBorderThicknessPx,
         std::max<LONG>(kBorderThicknessPx, cw - kBorderThicknessPx),
         std::max<LONG>(kBorderThicknessPx, ch - kBorderThicknessPx)};
 
-    if (mode_ == PipProjectionMode::kFixedScreenCapture && fallback_dc_.IsValid() && fallback_bmp_.IsValid()) {
+    const bool has_fallback_image =
+        (mode_ == PipProjectionMode::kFixedScreenCapture &&
+         fallback_dc_.IsValid() &&
+         fallback_bmp_.IsValid());
+
+    if (has_fallback_image) {
         HGDIOBJ old_bmp = ::SelectObject(fallback_dc_.Get(), fallback_bmp_.Get());
-        ::SetStretchBltMode(hdc, HALFTONE);
-        ::SetBrushOrgEx(hdc, 0, 0, nullptr);
+        ::SetStretchBltMode(target_dc, HALFTONE);
+        ::SetBrushOrgEx(target_dc, 0, 0, nullptr);
         ::StretchBlt(
-            hdc,
+            target_dc,
             inner_rc.left,
             inner_rc.top,
             inner_rc.right - inner_rc.left,
@@ -80,32 +104,37 @@ void LivePipWindow::PaintWindow(HDC hdc) noexcept {
             fallback_bmp_size_.height,
             SRCCOPY);
         ::SelectObject(fallback_dc_.Get(), old_bmp);
-    } else if (source_state_ != PipSourceState::kActive) {
-        const uint32_t dpi = QueryWindowDpi(hwnd_.Get());
-        const int font_h = -static_cast<int>(std::lround(13.0 * DpiScaleFactor(dpi)));
-        UniqueFont ui_font(::CreateFontW(
-            font_h, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
-            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-            CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Microsoft YaHei UI"));
-        HGDIOBJ old_font = ::SelectObject(hdc, ui_font.Get());
-        ::SetBkMode(hdc, TRANSPARENT);
-        ::SetTextColor(hdc, RGB(241, 245, 249));
+    } else {
+        UniqueBrush bg_brush(::CreateSolidBrush(RGB(18, 22, 29)));
+        ::FillRect(target_dc, &rc, bg_brush.Get());
 
-        const wchar_t* msg = (source_state_ == PipSourceState::kSourceMinimized)
-            ? L"源窗口已最小化\n（双击此处立即恢复）"
-            : L"源窗口已关闭\n（按 Esc 或右键关闭）";
-        RECT text_rc = inner_rc;
-        const int text_h = ::DrawTextW(hdc, msg, -1, &text_rc, DT_CENTER | DT_WORDBREAK | DT_CALCRECT);
-        RECT centered = inner_rc;
-        centered.top = std::max(inner_rc.top, (inner_rc.top + inner_rc.bottom - text_h) / 2);
-        ::DrawTextW(hdc, msg, -1, &centered, DT_CENTER | DT_WORDBREAK);
-        ::SelectObject(hdc, old_font);
+        if (source_state_ != PipSourceState::kActive) {
+            const uint32_t dpi = QueryWindowDpi(hwnd_.Get());
+            const int font_h = -static_cast<int>(std::lround(13.0 * DpiScaleFactor(dpi)));
+            UniqueFont ui_font(::CreateFontW(
+                font_h, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+                DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Microsoft YaHei UI"));
+            HGDIOBJ old_font = ::SelectObject(target_dc, ui_font.Get());
+            ::SetBkMode(target_dc, TRANSPARENT);
+            ::SetTextColor(target_dc, RGB(241, 245, 249));
+
+            const wchar_t* msg = (source_state_ == PipSourceState::kSourceMinimized)
+                ? L"源窗口已最小化\n（双击此处立即恢复）"
+                : L"源窗口已关闭\n（按 Esc 或右键关闭）";
+            RECT text_rc = inner_rc;
+            const int text_h = ::DrawTextW(target_dc, msg, -1, &text_rc, DT_CENTER | DT_WORDBREAK | DT_CALCRECT);
+            RECT centered = inner_rc;
+            centered.top = std::max(inner_rc.top, (inner_rc.top + inner_rc.bottom - text_h) / 2);
+            ::DrawTextW(target_dc, msg, -1, &centered, DT_CENTER | DT_WORDBREAK);
+            ::SelectObject(target_dc, old_font);
+        }
     }
 
     UniqueBrush border_brush(::CreateSolidBrush(border_rgb));
     for (int i = 0; i < kBorderThicknessPx; ++i) {
         RECT frame_rc{i, i, cw - i, ch - i};
-        ::FrameRect(hdc, &frame_rc, border_brush.Get());
+        ::FrameRect(target_dc, &frame_rc, border_brush.Get());
     }
 }
 
@@ -218,8 +247,9 @@ LRESULT LivePipWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
 
         case WM_TIMER:
             if (wparam == kFallbackCaptureTimerId && mode_ == PipProjectionMode::kFixedScreenCapture) {
-                CaptureFallbackFrame();
-                ::InvalidateRect(hwnd, nullptr, FALSE);
+                if (CaptureFallbackFrame()) {
+                    ::InvalidateRect(hwnd, nullptr, FALSE);
+                }
                 return 0;
             }
             break;

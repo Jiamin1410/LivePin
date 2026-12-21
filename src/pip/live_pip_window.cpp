@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 #include "livepin/platform/logger.h"
 #include "livepin/platform/win32_dpi.h"
@@ -161,7 +162,12 @@ void LivePipWindow::Destroy() noexcept {
     dwm_thumbnail_.Reset();
     fallback_bmp_.Reset();
     fallback_dc_.Reset();
+    fallback_pixels_ = nullptr;
     fallback_bmp_size_ = PhysicalSize{};
+    prev_fallback_pixels_.clear();
+    paint_back_bmp_.Reset();
+    paint_back_dc_.Reset();
+    paint_back_size_ = PhysicalSize{};
     hwnd_.Reset();
     dragging_ = false;
 }
@@ -251,30 +257,45 @@ void LivePipWindow::StartOrStopFallbackTimer() noexcept {
     }
 }
 
-void LivePipWindow::CaptureFallbackFrame() noexcept {
+bool LivePipWindow::CaptureFallbackFrame() noexcept {
     if (fixed_screen_source_rect_.IsEmpty()) {
-        return;
+        return false;
     }
     ScopedWindowDc screen_dc(nullptr);
     if (!screen_dc.IsValid()) {
-        return;
+        return false;
     }
     const int32_t sw = fixed_screen_source_rect_.width;
     const int32_t sh = fixed_screen_source_rect_.height;
+    const size_t total_bytes = static_cast<size_t>(sw) * static_cast<size_t>(sh) * 4u;
 
     if (!fallback_dc_.IsValid()) {
         fallback_dc_.Reset(::CreateCompatibleDC(screen_dc.Get()));
     }
+    bool newly_allocated = false;
     if (!fallback_bmp_.IsValid() || fallback_bmp_size_.width != sw || fallback_bmp_size_.height != sh) {
-        fallback_bmp_.Reset(::CreateCompatibleBitmap(screen_dc.Get(), sw, sh));
+        BITMAPINFO bmi{};
+        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth = sw;
+        bmi.bmiHeader.biHeight = -sh;  // Top-down BGRA32 for fast linear memcmp
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+
+        void* raw_bits = nullptr;
+        HBITMAP hbmp = ::CreateDIBSection(screen_dc.Get(), &bmi, DIB_RGB_COLORS, &raw_bits, nullptr, 0);
+        fallback_bmp_.Reset(hbmp);
+        fallback_pixels_ = static_cast<uint8_t*>(raw_bits);
         fallback_bmp_size_ = PhysicalSize{sw, sh};
+        prev_fallback_pixels_.clear();
+        newly_allocated = true;
     }
-    if (!fallback_dc_.IsValid() || !fallback_bmp_.IsValid()) {
-        return;
+    if (!fallback_dc_.IsValid() || !fallback_bmp_.IsValid() || fallback_pixels_ == nullptr) {
+        return false;
     }
 
     HGDIOBJ old_bmp = ::SelectObject(fallback_dc_.Get(), fallback_bmp_.Get());
-    ::BitBlt(
+    const BOOL ok = ::BitBlt(
         fallback_dc_.Get(),
         0,
         0,
@@ -285,6 +306,20 @@ void LivePipWindow::CaptureFallbackFrame() noexcept {
         fixed_screen_source_rect_.y,
         SRCCOPY);
     ::SelectObject(fallback_dc_.Get(), old_bmp);
+    if (!ok) {
+        return false;
+    }
+    ::GdiFlush();
+
+    if (!newly_allocated &&
+        prev_fallback_pixels_.size() == total_bytes &&
+        std::memcmp(prev_fallback_pixels_.data(), fallback_pixels_, total_bytes) == 0) {
+        return false;  // Identical frame: skip redundant WM_PAINT to guarantee zero flicker & low CPU
+    }
+
+    prev_fallback_pixels_.resize(total_bytes);
+    std::memcpy(prev_fallback_pixels_.data(), fallback_pixels_, total_bytes);
+    return true;
 }
 
 void LivePipWindow::ApplyWindowAlpha() noexcept {
@@ -337,6 +372,8 @@ void LivePipWindow::SwitchProjectionMode(PipProjectionMode new_mode) noexcept {
         StartOrStopFallbackTimer();
         fallback_bmp_.Reset();
         fallback_dc_.Reset();
+        fallback_pixels_ = nullptr;
+        prev_fallback_pixels_.clear();
         ::SetWindowDisplayAffinity(hwnd_.Get(), WDA_NONE);
     } else {
         dwm_thumbnail_.Reset();

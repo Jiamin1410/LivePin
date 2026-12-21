@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <vector>
 
 #include "livepin/core/dpi_geometry.h"
 #include "livepin/core/pip_math.h"
@@ -87,9 +88,11 @@ private:
     bool InitializeDwmProjection() noexcept;
     void SyncDwmThumbnailProperties() noexcept;
     void StartOrStopFallbackTimer() noexcept;
-    void CaptureFallbackFrame() noexcept;
+    // Returns true if captured screen region pixels changed since last frame.
+    bool CaptureFallbackFrame() noexcept;
 
     void PaintWindow(HDC hdc) noexcept;
+    void PaintContentToDc(HDC target_dc, int cw, int ch) noexcept;
     void ShowContextMenu(POINT screen_pt) noexcept;
     void ApplyWindowAlpha() noexcept;
     PhysicalRect CurrentMonitorWorkArea() const noexcept;
@@ -117,10 +120,17 @@ private:
     PhysicalPoint drag_start_cursor_;
     PhysicalRect drag_start_window_;
 
-    // Fallback screen capture buffer (allocated only in kFixedScreenCapture mode)
+    // Fallback screen capture DIB & frame-delta buffer (allocated only in kFixedScreenCapture mode)
     UniqueMemoryDc fallback_dc_;
     UniqueBitmap fallback_bmp_;
+    uint8_t* fallback_pixels_ = nullptr;
     PhysicalSize fallback_bmp_size_;
+    std::vector<uint8_t> prev_fallback_pixels_;
+
+    // Offscreen double-buffer for flicker-free atomic WM_PAINT presentation
+    UniqueMemoryDc paint_back_dc_;
+    UniqueBitmap paint_back_bmp_;
+    PhysicalSize paint_back_size_;
 
     CloseRequestCallback on_close_request_;
     StateChangedCallback on_state_changed_;
