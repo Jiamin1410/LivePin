@@ -106,10 +106,15 @@ PhysicalRect ComputeZoomedPipBounds(
         new_w,
         new_h};
 
-    if (!work_area.IsEmpty() &&
-        zoomed.width <= work_area.width &&
-        zoomed.height <= work_area.height) {
-        zoomed = ClampRectToBounds(zoomed, work_area);
+    if (!work_area.IsEmpty()) {
+        if (zoomed.width <= work_area.width) {
+            const int32_t max_x = work_area.Right() - zoomed.width;
+            zoomed.x = std::clamp(zoomed.x, work_area.x, max_x);
+        }
+        if (zoomed.height <= work_area.height) {
+            const int32_t max_y = work_area.Bottom() - zoomed.height;
+            zoomed.y = std::clamp(zoomed.y, work_area.y, max_y);
+        }
     }
 
     if (out_new_scale != nullptr) {

@@ -139,6 +139,7 @@ add_library(
     livepin_pip
     STATIC
         src/pip/live_pip_window.cpp
+        src/pip/live_pip_fallback.cpp
         src/pip/live_pip_interaction.cpp
         src/pip/pip_session_manager.cpp
 )

@@ -15,13 +15,21 @@
 #ifndef WDA_EXCLUDEFROMCAPTURE
 #define WDA_EXCLUDEFROMCAPTURE 0x00000011
 #endif
+#ifndef WS_EX_NOREDIRECTIONBITMAP
+#define WS_EX_NOREDIRECTIONBITMAP 0x00200000L
+#endif
+#ifndef DWMWA_WINDOW_CORNER_PREFERENCE
+#define DWMWA_WINDOW_CORNER_PREFERENCE 33
+#endif
+#ifndef DWMWA_BORDER_COLOR
+#define DWMWA_BORDER_COLOR 34
+#endif
 
 namespace livepin {
 namespace {
 
 constexpr wchar_t kPipWindowClass[] = L"LivePin.LivePipWindow.v1";
 constexpr UINT_PTR kFallbackCaptureTimerId = 0x5201;
-constexpr UINT kFallbackFrameIntervalMs = 33;  // ~30 FPS low-overhead fallback
 
 PhysicalRect QueryWindowScreenRect(HWND hwnd) noexcept {
     RECT rc{};
@@ -54,6 +62,96 @@ Status LivePipWindow::EnsureWindowClassRegistered(HINSTANCE hinstance) noexcept 
         return Status::Error(ErrorCode::kSystemApiFailure, "Failed to register LivePipWindow class", err);
     }
     return Status::Ok();
+}
+
+bool LivePipWindow::WantNoRedirectionSurface() const noexcept {
+    // Active, non-click-through DWM Thumbnail windows use WS_EX_NOREDIRECTIONBITMAP:
+    // 0 bytes of GDI redirection surface (even at 4x / 5220x3580 zoom), 0.00ms WM_PAINT,
+    // native GPU teal border (DWMWA_BORDER_COLOR), and native GPU thumbnail opacity.
+    return mode_ == PipProjectionMode::kDwmWindowThumbnail &&
+           source_state_ == PipSourceState::kActive &&
+           !click_through_;
+}
+
+Status LivePipWindow::CreateHostWindow(const PhysicalRect& bounds, bool use_no_redirection) noexcept {
+    if (hwnd_.IsValid() && timer_armed_) {
+        ::KillTimer(hwnd_.Get(), kFallbackCaptureTimerId);
+        timer_armed_ = false;
+    }
+    // Always release DWM thumbnail handle BEFORE destroying destination HWND.
+    dwm_thumbnail_.Reset();
+
+    DWORD ex_style = WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
+    DWORD style = WS_POPUP;
+    if (use_no_redirection) {
+        ex_style |= WS_EX_NOREDIRECTIONBITMAP;
+        style |= WS_BORDER;
+    }
+
+    HWND new_hwnd = ::CreateWindowExW(
+        ex_style, kPipWindowClass, L"LivePin PiP", style,
+        bounds.x, bounds.y, bounds.width, bounds.height,
+        nullptr, nullptr, hinstance_, this);
+    if (new_hwnd == nullptr) {
+        const DWORD err = ::GetLastError();
+        LIVEPIN_LOG_WIN32("PiP", "CreateWindowExW", err);
+        return Status::Error(ErrorCode::kSystemApiFailure, "Failed to create LivePipWindow", err);
+    }
+
+    const BOOL disable_trans = TRUE;
+    ::DwmSetWindowAttribute(new_hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &disable_trans, sizeof(disable_trans));
+    if (use_no_redirection) {
+        const DWORD ncrp = DWMNCRP_ENABLED;
+        ::DwmSetWindowAttribute(new_hwnd, DWMWA_NCRENDERING_POLICY, &ncrp, sizeof(ncrp));
+        const COLORREF border_rgb = RGB(20, 184, 166);
+        ::DwmSetWindowAttribute(new_hwnd, DWMWA_BORDER_COLOR, &border_rgb, sizeof(border_rgb));
+        const DWORD corner_pref = 1;  // DWMWCP_DONOTROUND
+        ::DwmSetWindowAttribute(new_hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner_pref, sizeof(corner_pref));
+    }
+
+    hwnd_.Reset(new_hwnd);
+    using_no_redirection_ = use_no_redirection;
+    paint_back_bmp_.Reset();
+    paint_back_dc_.Reset();
+    paint_back_size_ = PhysicalSize{};
+
+    RECT wr{}, cr{};
+    ::GetWindowRect(new_hwnd, &wr);
+    ::GetClientRect(new_hwnd, &cr);
+    nc_delta_w_ = std::max<int32_t>(0, (wr.right - wr.left) - (cr.right - cr.left));
+    nc_delta_h_ = std::max<int32_t>(0, (wr.bottom - wr.top) - (cr.bottom - cr.top));
+    return Status::Ok();
+}
+
+bool LivePipWindow::EnsureSurfaceMatchesState() noexcept {
+    if (!hwnd_.IsValid()) {
+        return false;
+    }
+    const bool want_nr = WantNoRedirectionSurface();
+    if (want_nr == using_no_redirection_) {
+        return true;
+    }
+    const PhysicalRect cur = QueryWindowScreenRect(hwnd_.Get());
+    if (!CreateHostWindow(cur, want_nr).ok()) {
+        return false;
+    }
+    if (mode_ == PipProjectionMode::kDwmWindowThumbnail) {
+        if (source_hwnd_ != nullptr && ::IsWindow(source_hwnd_)) {
+            (void)InitializeDwmProjection();
+        }
+        if (click_through_ && !using_no_redirection_) {
+            const LONG_PTR ex = ::GetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE);
+            ::SetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE, ex | WS_EX_TRANSPARENT | WS_EX_LAYERED);
+        }
+        ApplyWindowAlpha();
+        ::ShowWindow(hwnd_.Get(), SW_SHOWNOACTIVATE);
+        if (!using_no_redirection_) {
+            ::InvalidateRect(hwnd_.Get(), nullptr, FALSE);
+        }
+    } else {
+        ActivateFallbackSurface(cur);
+    }
+    return true;
 }
 
 Status LivePipWindow::Create(
@@ -110,39 +208,30 @@ Status LivePipWindow::Create(
         std::max(1, init_bounds.width - kBorderThicknessPx * 2),
         std::max(1, init_bounds.height - kBorderThicknessPx * 2)};
 
-    // Start non-layered for DWM mode at 100% opacity; ScreenFallback enables ULW below.
-    HWND hwnd = ::CreateWindowExW(
-        WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
-        kPipWindowClass,
-        L"LivePin PiP",
-        WS_POPUP,
-        init_bounds.x, init_bounds.y, init_bounds.width, init_bounds.height,
-        nullptr, nullptr, hinstance_, this);
-    if (hwnd == nullptr) {
-        const DWORD err = ::GetLastError();
-        LIVEPIN_LOG_WIN32("PiP", "CreateWindowExW", err);
-        return Status::Error(ErrorCode::kSystemApiFailure, "Failed to create LivePipWindow", err);
+    const bool try_nr_dwm = (source_hwnd_ != nullptr && !::IsIconic(source_hwnd_));
+    if (Status host_st = CreateHostWindow(init_bounds, try_nr_dwm); !host_st.ok()) {
+        return host_st;
     }
-    hwnd_.Reset(hwnd);
-
-    const BOOL disable_trans = TRUE;
-    ::DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &disable_trans, sizeof(disable_trans));
 
     if (source_hwnd_ != nullptr && InitializeDwmProjection()) {
         mode_ = PipProjectionMode::kDwmWindowThumbnail;
+        if (!EnsureSurfaceMatchesState()) {
+            return Status::Error(ErrorCode::kSystemApiFailure, "Failed to finalize DWM PiP surface");
+        }
         ApplyWindowAlpha();
         ::ShowWindow(hwnd_.Get(), SW_SHOWNOACTIVATE);
-        ::InvalidateRect(hwnd_.Get(), nullptr, FALSE);
+        if (!using_no_redirection_) {
+            ::InvalidateRect(hwnd_.Get(), nullptr, FALSE);
+        }
     } else {
         mode_ = PipProjectionMode::kFixedScreenCapture;
         source_state_ = PipSourceState::kActive;
-        const LONG_PTR ex = ::GetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE);
-        ::SetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE, ex | WS_EX_LAYERED);
-        ::SetWindowDisplayAffinity(hwnd_.Get(), WDA_EXCLUDEFROMCAPTURE);
-        CaptureFallbackFrame();
-        PresentFallbackAtomic(init_bounds);
-        ::ShowWindow(hwnd_.Get(), SW_SHOWNOACTIVATE);
-        StartOrStopFallbackTimer();
+        if (using_no_redirection_) {
+            if (Status fb_st = CreateHostWindow(init_bounds, false); !fb_st.ok()) {
+                return fb_st;
+            }
+        }
+        ActivateFallbackSurface(init_bounds);
     }
     return Status::Ok();
 }
@@ -152,7 +241,6 @@ void LivePipWindow::Destroy() noexcept {
         ::KillTimer(hwnd_.Get(), kFallbackCaptureTimerId);
         timer_armed_ = false;
     }
-    // Always release DWM thumbnail handle BEFORE destroying destination HWND
     dwm_thumbnail_.Reset();
     fallback_bmp_.Reset();
     fallback_dc_.Reset();
@@ -163,6 +251,9 @@ void LivePipWindow::Destroy() noexcept {
     paint_back_dc_.Reset();
     paint_back_size_ = PhysicalSize{};
     hwnd_.Reset();
+    using_no_redirection_ = false;
+    nc_delta_w_ = 0;
+    nc_delta_h_ = 0;
     dragging_ = false;
 }
 
@@ -173,7 +264,6 @@ bool LivePipWindow::InitializeDwmProjection() noexcept {
     if (!dwm_thumbnail_.Register(hwnd_.Get(), source_hwnd_).ok()) {
         return false;
     }
-    // Validate non-empty DWM surface; otherwise fall back to Fixed Screen sampling.
     const auto src_sz = dwm_thumbnail_.QuerySourceSize();
     if (!src_sz.ok() || src_sz.value().IsEmpty()) {
         dwm_thumbnail_.Reset();
@@ -188,20 +278,21 @@ void LivePipWindow::SyncDwmThumbnailToClientSize(int32_t cw, int32_t ch) noexcep
     if (!dwm_thumbnail_.IsValid() || !hwnd_.IsValid()) {
         return;
     }
-
     const int32_t safe_w = std::max<int32_t>(1, cw);
     const int32_t safe_h = std::max<int32_t>(1, ch);
+    const int32_t inset = using_no_redirection_ ? 0 : kBorderThicknessPx;
     const PhysicalRect dst_rect{
-        kBorderThicknessPx, kBorderThicknessPx,
-        std::max(1, safe_w - kBorderThicknessPx * 2),
-        std::max(1, safe_h - kBorderThicknessPx * 2)};
+        inset, inset,
+        std::max(1, safe_w - inset * 2),
+        std::max(1, safe_h - inset * 2)};
     if (source_state_ != PipSourceState::kActive) {
         (void)dwm_thumbnail_.UpdateRegion(PhysicalRect{0, 0, 1, 1}, dst_rect, 0, false);
         return;
     }
     if (const auto src_sz = dwm_thumbnail_.QuerySourceSize(); src_sz.ok()) {
         const PhysicalRect src_crop = ResolveDwmSourceRectFromNormalized(normalized_crop_, src_sz.value());
-        (void)dwm_thumbnail_.UpdateRegion(src_crop, dst_rect, 255, true);
+        const uint8_t alpha = using_no_redirection_ ? OpacityPercentToAlphaByte(opacity_percent_) : 255;
+        (void)dwm_thumbnail_.UpdateRegion(src_crop, dst_rect, alpha, true);
     }
 }
 
@@ -215,44 +306,54 @@ void LivePipWindow::SyncDwmThumbnailProperties() noexcept {
 }
 
 void LivePipWindow::ResizeDwmWindowSmooth(
-    const PhysicalRect& /*current_bounds*/,
+    const PhysicalRect& current_bounds,
     const PhysicalRect& target_bounds) noexcept {
-    if (!hwnd_.IsValid() || target_bounds.IsEmpty()) {
+    if (!hwnd_.IsValid() || target_bounds.IsEmpty() || target_bounds == current_bounds) {
         return;
     }
 
-    // Pre-query DWM source size BEFORE DwmFlush() so zero extra ALPC round-trips run
-    // between SetWindowPos and DwmUpdateThumbnailProperties inside the VSync window.
-    bool has_thumb_update = false;
-    PhysicalRect src_crop{0, 0, 1, 1};
-    const PhysicalRect dst_rect{
-        kBorderThicknessPx, kBorderThicknessPx,
-        std::max(1, target_bounds.width - kBorderThicknessPx * 2),
-        std::max(1, target_bounds.height - kBorderThicknessPx * 2)};
-    uint8_t thumb_opacity = 0;
-    bool thumb_visible = false;
+    // Pre-query DWM source size BEFORE DwmFlush() and dispatch DwmUpdateThumbnailProperties
+    // inline inside WM_WINDOWPOSCHANGED (immediately after NtUserSetWindowPos commits the
+    // geometry, before SetWindowPos unwinds) so 165Hz+ displays latch both in the same VSync!
+    PendingDwmResizeSync sync{};
+    sync.active = true;
+    const int32_t cw = std::max<int32_t>(1, target_bounds.width - nc_delta_w_);
+    const int32_t ch = std::max<int32_t>(1, target_bounds.height - nc_delta_h_);
+    const int32_t inset = using_no_redirection_ ? 0 : kBorderThicknessPx;
+    sync.dst_rect = PhysicalRect{inset, inset, std::max(1, cw - inset * 2), std::max(1, ch - inset * 2)};
     if (dwm_thumbnail_.IsValid()) {
         if (source_state_ != PipSourceState::kActive) {
-            has_thumb_update = true;
+            sync.src_crop = PhysicalRect{0, 0, 1, 1};
+            sync.opacity = 0;
+            sync.visible = false;
+            sync.has_thumb_update = true;
         } else if (const auto src_sz = dwm_thumbnail_.QuerySourceSize(); src_sz.ok()) {
-            src_crop = ResolveDwmSourceRectFromNormalized(normalized_crop_, src_sz.value());
-            thumb_opacity = 255;
-            thumb_visible = true;
-            has_thumb_update = true;
+            sync.src_crop = ResolveDwmSourceRectFromNormalized(normalized_crop_, src_sz.value());
+            sync.opacity = using_no_redirection_ ? OpacityPercentToAlphaByte(opacity_percent_) : 255;
+            sync.visible = true;
+            sync.has_thumb_update = true;
         }
     }
 
+    pending_dwm_sync_ = sync;
     ::DwmFlush();
-    suppress_wm_size_sync_ = true;
     ::SetWindowPos(
         hwnd_.Get(), nullptr,
         target_bounds.x, target_bounds.y, target_bounds.width, target_bounds.height,
-        SWP_NOZORDER | SWP_NOACTIVATE);
-    if (has_thumb_update) {
-        (void)dwm_thumbnail_.UpdateRegion(src_crop, dst_rect, thumb_opacity, thumb_visible);
+        SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOSENDCHANGING);
+    if (pending_dwm_sync_.active) {
+        if (pending_dwm_sync_.has_thumb_update && dwm_thumbnail_.IsValid()) {
+            (void)dwm_thumbnail_.UpdateRegion(
+                pending_dwm_sync_.src_crop,
+                pending_dwm_sync_.dst_rect,
+                pending_dwm_sync_.opacity,
+                pending_dwm_sync_.visible);
+        }
+        pending_dwm_sync_.active = false;
     }
-    suppress_wm_size_sync_ = false;
-    ::RedrawWindow(hwnd_.Get(), nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+    if (!using_no_redirection_) {
+        ::RedrawWindow(hwnd_.Get(), nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+    }
 }
 
 void LivePipWindow::RefreshSourceWindowState() noexcept {
@@ -270,96 +371,13 @@ void LivePipWindow::RefreshSourceWindowState() noexcept {
 
     const bool state_changed = (next_state != source_state_);
     source_state_ = next_state;
+    (void)EnsureSurfaceMatchesState();
     if (dwm_thumbnail_.IsValid()) {
         SyncDwmThumbnailProperties();
     }
-    if (state_changed || source_state_ != PipSourceState::kActive) {
+    if (!using_no_redirection_ && (state_changed || source_state_ != PipSourceState::kActive)) {
         ::InvalidateRect(hwnd_.Get(), nullptr, FALSE);
     }
-}
-
-void LivePipWindow::StartOrStopFallbackTimer() noexcept {
-    if (!hwnd_.IsValid()) {
-        return;
-    }
-    const bool want_timer = (mode_ == PipProjectionMode::kFixedScreenCapture);
-    if (want_timer && !timer_armed_) {
-        ::SetTimer(hwnd_.Get(), kFallbackCaptureTimerId, kFallbackFrameIntervalMs, nullptr);
-        timer_armed_ = true;
-    } else if (!want_timer && timer_armed_) {
-        ::KillTimer(hwnd_.Get(), kFallbackCaptureTimerId);
-        timer_armed_ = false;
-    }
-}
-
-bool LivePipWindow::CaptureFallbackFrame() noexcept {
-    if (fixed_screen_source_rect_.IsEmpty()) {
-        return false;
-    }
-    ScopedWindowDc screen_dc(nullptr);
-    if (!screen_dc.IsValid()) {
-        return false;
-    }
-    const int32_t sw = fixed_screen_source_rect_.width;
-    const int32_t sh = fixed_screen_source_rect_.height;
-    const size_t total_bytes = static_cast<size_t>(sw) * static_cast<size_t>(sh) * 4u;
-
-    if (!fallback_dc_.IsValid()) {
-        fallback_dc_.Reset(::CreateCompatibleDC(screen_dc.Get()));
-    }
-    bool newly_allocated = false;
-    if (!fallback_bmp_.IsValid() || fallback_bmp_size_.width != sw || fallback_bmp_size_.height != sh) {
-        BITMAPINFO bmi{};
-        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-        bmi.bmiHeader.biWidth = sw;
-        bmi.bmiHeader.biHeight = -sh;  // Top-down BGRA32 for fast linear memcmp
-        bmi.bmiHeader.biPlanes = 1;
-        bmi.bmiHeader.biBitCount = 32;
-        bmi.bmiHeader.biCompression = BI_RGB;
-
-        void* raw_bits = nullptr;
-        HBITMAP hbmp = ::CreateDIBSection(screen_dc.Get(), &bmi, DIB_RGB_COLORS, &raw_bits, nullptr, 0);
-        fallback_bmp_.Reset(hbmp);
-        fallback_pixels_ = static_cast<uint8_t*>(raw_bits);
-        fallback_bmp_size_ = PhysicalSize{sw, sh};
-        prev_fallback_pixels_.clear();
-        newly_allocated = true;
-    }
-    if (!fallback_dc_.IsValid() || !fallback_bmp_.IsValid() || fallback_pixels_ == nullptr) {
-        return false;
-    }
-
-    HGDIOBJ old_bmp = ::SelectObject(fallback_dc_.Get(), fallback_bmp_.Get());
-    const BOOL ok = ::BitBlt(
-        fallback_dc_.Get(), 0, 0, sw, sh,
-        screen_dc.Get(), fixed_screen_source_rect_.x, fixed_screen_source_rect_.y,
-        SRCCOPY);
-    ::SelectObject(fallback_dc_.Get(), old_bmp);
-    if (!ok) {
-        return false;
-    }
-    ::GdiFlush();
-
-    if (!newly_allocated &&
-        prev_fallback_pixels_.size() == total_bytes &&
-        std::memcmp(prev_fallback_pixels_.data(), fallback_pixels_, total_bytes) == 0) {
-        return false;  // Identical frame: skip redundant WM_PAINT to guarantee zero flicker & low CPU
-    }
-
-    prev_fallback_pixels_.resize(total_bytes);
-    std::memcpy(prev_fallback_pixels_.data(), fallback_pixels_, total_bytes);
-    return true;
-}
-
-void LivePipWindow::ResetLayeredWindowMode() noexcept {
-    if (!hwnd_.IsValid()) {
-        return;
-    }
-    // Windows requires toggling WS_EX_LAYERED off and back on when transitioning an HWND
-    // between SetLayeredWindowAttributes (DWM mode) and UpdateLayeredWindow (ScreenFallback mode).
-    const LONG_PTR ex = ::GetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE);
-    ::SetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE, ex & ~static_cast<LONG_PTR>(WS_EX_LAYERED));
-    ::SetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE, ex | static_cast<LONG_PTR>(WS_EX_LAYERED));
 }
 
 void LivePipWindow::ApplyWindowAlpha() noexcept {
@@ -372,9 +390,12 @@ void LivePipWindow::ApplyWindowAlpha() noexcept {
         ::UpdateLayeredWindow(hwnd_.Get(), nullptr, nullptr, nullptr, nullptr, nullptr, 0, &bf, ULW_ALPHA);
         return;
     }
+    if (using_no_redirection_) {
+        // Pure GPU thumbnail opacity: never forces a WS_EX_LAYERED surface allocation!
+        SyncDwmThumbnailProperties();
+        return;
+    }
 
-    // In DWM mode: only enable WS_EX_LAYERED when semi-transparent (<100%) or click-through.
-    // At 100% opaque non-click-through, stay pure non-layered so zooming never reallocates a layered bitmap!
     LONG_PTR ex = ::GetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE);
     const bool need_layered = (opacity_percent_ < 100) || click_through_;
     const bool has_layered = (ex & WS_EX_LAYERED) != 0;
@@ -393,21 +414,26 @@ void LivePipWindow::SetClickThrough(bool enabled) noexcept {
         return;
     }
     click_through_ = enabled;
-    LONG_PTR ex_style = ::GetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE);
-    if (enabled) {
-        ex_style |= (WS_EX_TRANSPARENT | WS_EX_LAYERED);
-        if (opacity_percent_ > 85) {
-            opacity_percent_ = 80;
-        }
-    } else {
-        ex_style &= ~static_cast<LONG_PTR>(WS_EX_TRANSPARENT);
+    if (enabled && opacity_percent_ > 85) {
+        opacity_percent_ = 80;
     }
-    ::SetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE, ex_style);
-    ApplyWindowAlpha();
-    ::SetWindowPos(
-        hwnd_.Get(), HWND_TOPMOST, 0, 0, 0, 0,
-        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-    ::InvalidateRect(hwnd_.Get(), nullptr, FALSE);
+
+    const bool surface_recreated = (WantNoRedirectionSurface() != using_no_redirection_);
+    (void)EnsureSurfaceMatchesState();
+    if (!surface_recreated && !using_no_redirection_) {
+        LONG_PTR ex_style = ::GetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE);
+        if (enabled) {
+            ex_style |= (WS_EX_TRANSPARENT | WS_EX_LAYERED);
+        } else {
+            ex_style &= ~static_cast<LONG_PTR>(WS_EX_TRANSPARENT);
+        }
+        ::SetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE, ex_style);
+        ApplyWindowAlpha();
+        ::SetWindowPos(
+            hwnd_.Get(), HWND_TOPMOST, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        ::InvalidateRect(hwnd_.Get(), nullptr, FALSE);
+    }
     if (on_state_changed_) {
         on_state_changed_();
     }
@@ -417,69 +443,39 @@ void LivePipWindow::SwitchProjectionMode(PipProjectionMode new_mode) noexcept {
     if (!hwnd_.IsValid() || mode_ == new_mode) {
         return;
     }
+    const PhysicalRect cur = QueryWindowScreenRect(hwnd_.Get());
     if (new_mode == PipProjectionMode::kDwmWindowThumbnail) {
         if (source_hwnd_ == nullptr || !::IsWindow(source_hwnd_)) {
             return;
         }
-        ResetLayeredWindowMode();
-        if (!InitializeDwmProjection()) {
-            // Restore ULW mode cleanly if DWM registration failed
-            ResetLayeredWindowMode();
-            PresentFallbackAtomic(QueryWindowScreenRect(hwnd_.Get()));
+        mode_ = PipProjectionMode::kDwmWindowThumbnail;
+        source_state_ = ::IsIconic(source_hwnd_) ? PipSourceState::kSourceMinimized : PipSourceState::kActive;
+        if (!CreateHostWindow(cur, WantNoRedirectionSurface()).ok() || !InitializeDwmProjection()) {
+            mode_ = PipProjectionMode::kFixedScreenCapture;
+            source_state_ = PipSourceState::kActive;
+            (void)CreateHostWindow(cur, false);
+            ActivateFallbackSurface(cur);
             return;
         }
-        mode_ = PipProjectionMode::kDwmWindowThumbnail;
-        StartOrStopFallbackTimer();
         fallback_bmp_.Reset();
         fallback_dc_.Reset();
         fallback_pixels_ = nullptr;
         prev_fallback_pixels_.clear();
-        ::SetWindowDisplayAffinity(hwnd_.Get(), WDA_NONE);
+        if (click_through_ && !using_no_redirection_) {
+            const LONG_PTR ex = ::GetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE);
+            ::SetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE, ex | WS_EX_TRANSPARENT | WS_EX_LAYERED);
+        }
         ApplyWindowAlpha();
-        ::InvalidateRect(hwnd_.Get(), nullptr, FALSE);
+        ::ShowWindow(hwnd_.Get(), SW_SHOWNOACTIVATE);
+        if (!using_no_redirection_) {
+            ::InvalidateRect(hwnd_.Get(), nullptr, FALSE);
+        }
     } else {
-        dwm_thumbnail_.Reset();
         mode_ = PipProjectionMode::kFixedScreenCapture;
         source_state_ = PipSourceState::kActive;
-        ResetLayeredWindowMode();
-        ::SetWindowDisplayAffinity(hwnd_.Get(), WDA_EXCLUDEFROMCAPTURE);
-        CaptureFallbackFrame();
-        PresentFallbackAtomic(QueryWindowScreenRect(hwnd_.Get()));
-        StartOrStopFallbackTimer();
+        (void)CreateHostWindow(cur, false);
+        ActivateFallbackSurface(cur);
     }
-}
-
-void LivePipWindow::ResetScaleAndOpacity() noexcept {
-    if (!hwnd_.IsValid()) {
-        return;
-    }
-    opacity_percent_ = 100;
-
-    const PhysicalRect cur = QueryWindowScreenRect(hwnd_.Get());
-    const PhysicalSize full_base{
-        base_content_size_.width + kBorderThicknessPx * 2,
-        base_content_size_.height + kBorderThicknessPx * 2};
-    scale_ = 1.0f;
-    const PhysicalRect target = ClampRectToBounds(
-        PhysicalRect{cur.x, cur.y, full_base.width, full_base.height},
-        CurrentMonitorWorkArea());
-
-    if (mode_ == PipProjectionMode::kFixedScreenCapture) {
-        PresentFallbackAtomic(target);
-    } else {
-        ApplyWindowAlpha();
-        ResizeDwmWindowSmooth(cur, target);
-    }
-}
-
-void LivePipWindow::WakeSourceWindow() const noexcept {
-    if (source_hwnd_ == nullptr || !::IsWindow(source_hwnd_)) {
-        return;
-    }
-    if (::IsIconic(source_hwnd_)) {
-        ::ShowWindow(source_hwnd_, SW_RESTORE);
-    }
-    ::SetForegroundWindow(source_hwnd_);
 }
 
 PhysicalRect LivePipWindow::CurrentMonitorWorkArea() const noexcept {

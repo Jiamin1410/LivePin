@@ -86,6 +86,10 @@ private:
     LRESULT HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) noexcept;
 
     bool InitializeDwmProjection() noexcept;
+    bool WantNoRedirectionSurface() const noexcept;
+    Status CreateHostWindow(const PhysicalRect& bounds, bool use_no_redirection) noexcept;
+    void ActivateFallbackSurface(const PhysicalRect& bounds) noexcept;
+    bool EnsureSurfaceMatchesState() noexcept;
     void SyncDwmThumbnailProperties() noexcept;
     void SyncDwmThumbnailToClientSize(int32_t cw, int32_t ch) noexcept;
     void ResizeDwmWindowSmooth(const PhysicalRect& current_bounds, const PhysicalRect& target_bounds) noexcept;
@@ -97,7 +101,6 @@ private:
     void PaintContentToDc(HDC target_dc, int cw, int ch) noexcept;
     void PaintBorderStripsOnly(HDC hdc, int cw, int ch) const noexcept;
     void PresentFallbackAtomic(const PhysicalRect& target_bounds) noexcept;
-    void ResetLayeredWindowMode() noexcept;
     void ShowContextMenu(POINT screen_pt) noexcept;
     void ApplyWindowAlpha() noexcept;
     PhysicalRect CurrentMonitorWorkArea() const noexcept;
@@ -117,9 +120,21 @@ private:
     float scale_ = 1.0f;
     int32_t opacity_percent_ = 100;
     int32_t snap_threshold_px_ = 12;
+    struct PendingDwmResizeSync {
+        bool active = false;
+        bool has_thumb_update = false;
+        PhysicalRect src_crop;
+        PhysicalRect dst_rect;
+        uint8_t opacity = 255;
+        bool visible = true;
+    };
+
     bool click_through_ = false;
+    bool using_no_redirection_ = false;
+    int32_t nc_delta_w_ = 0;
+    int32_t nc_delta_h_ = 0;
     bool timer_armed_ = false;
-    bool suppress_wm_size_sync_ = false;
+    PendingDwmResizeSync pending_dwm_sync_;
 
     // Drag state
     bool dragging_ = false;

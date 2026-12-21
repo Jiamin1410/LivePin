@@ -43,6 +43,22 @@ void TestProportionalWheelZoomAndAspectLock() {
     LP_EXPECT_NEAR(scale, 0.25f, 1e-5f);
     LP_EXPECT_EQ(cur.width, 100);
     LP_EXPECT_EQ(cur.height, 50);
+
+    // Large capture (1305x895) zoomed to 4.0x (5220x3580) & independent axis clamping
+    const livepin::PhysicalSize huge_base{1309, 899};
+    livepin::PhysicalRect huge_cur{1200, 400, 1309, 899};
+    float huge_scale = 1.0f;
+    // Zoom to 1.8x: width=2356 (<=2560, still clamped horizontally), height=1618 (>1600)
+    huge_cur = livepin::ComputeZoomedPipBounds(huge_cur, huge_base, huge_scale, 8, work_area, &huge_scale);
+    LP_EXPECT_NEAR(huge_scale, 1.8f, 1e-5f);
+    LP_EXPECT_TRUE(huge_cur.x >= work_area.x);
+    LP_EXPECT_TRUE(huge_cur.Right() <= work_area.Right());
+    // Zoom all the way to 4.0x max scale and verify extra notches become strict no-op
+    huge_cur = livepin::ComputeZoomedPipBounds(huge_cur, huge_base, huge_scale, 30, work_area, &huge_scale);
+    LP_EXPECT_NEAR(huge_scale, 4.0f, 1e-5f);
+    const livepin::PhysicalRect clamped_huge =
+        livepin::ComputeZoomedPipBounds(huge_cur, huge_base, huge_scale, 5, work_area, &huge_scale);
+    LP_EXPECT_EQ(clamped_huge, huge_cur);
 }
 
 void TestOpacitySteppingAndInitialPlacement() {

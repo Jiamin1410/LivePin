@@ -95,12 +95,17 @@ void TestMultiInstanceDwmAndFallbackLifecycle() {
     LP_EXPECT_EQ(pip1.ProjectionMode(), livepin::PipProjectionMode::kDwmWindowThumbnail);
     LP_EXPECT_EQ(pip2.ProjectionMode(), livepin::PipProjectionMode::kFixedScreenCapture);
 
-    // 3. Verify click-through toggle & tray bulk recovery
+    // 3. Verify active DWM uses WS_EX_NOREDIRECTIONBITMAP, click-through toggles & restores cleanly
+    const LONG_PTR active_ex = ::GetWindowLongPtrW(pip1.Hwnd(), GWL_EXSTYLE);
+    LP_EXPECT_TRUE((active_ex & 0x00200000L) != 0);
     pip1.SetClickThrough(true);
     LP_EXPECT_TRUE(pip1.IsClickThrough());
+    const LONG_PTR ct_ex = ::GetWindowLongPtrW(pip1.Hwnd(), GWL_EXSTYLE);
+    LP_EXPECT_TRUE((ct_ex & (WS_EX_LAYERED | WS_EX_TRANSPARENT)) == (WS_EX_LAYERED | WS_EX_TRANSPARENT));
     LP_EXPECT_EQ(mgr.ClickThroughSessionCount(), static_cast<size_t>(1));
     LP_EXPECT_EQ(mgr.DisableAllClickThrough(), static_cast<size_t>(1));
     LP_EXPECT_FALSE(pip1.IsClickThrough());
+    LP_EXPECT_TRUE((::GetWindowLongPtrW(pip1.Hwnd(), GWL_EXSTYLE) & 0x00200000L) != 0);
 
     // 4. Verify source window minimize -> state banner -> wake restore -> source close state
     ::ShowWindow(src_hwnd.Get(), SW_MINIMIZE);
