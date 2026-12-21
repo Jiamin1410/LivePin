@@ -2,6 +2,7 @@
 #define LIVEPIN_PLATFORM_LOGGER_H_
 
 #include <cstdint>
+#include <cstdio>
 #include <string_view>
 
 #include "livepin/core/status.h"
@@ -39,7 +40,9 @@ public:
         int line,
         const char* fmt,
         ...) noexcept
-#if defined(__GNUC__) || defined(__clang__)
+#if defined(__MINGW_PRINTF_FORMAT)
+        __attribute__((format(__MINGW_PRINTF_FORMAT, 6, 7)))
+#elif defined(__GNUC__) || defined(__clang__)
         __attribute__((format(printf, 6, 7)))
 #endif
         ;
@@ -59,7 +62,7 @@ public:
         int line) noexcept;
 
 private:
-    Logger() noexcept = default;
+    Logger() noexcept;
     ~Logger() noexcept;
     Logger(const Logger&) = delete;
     Logger& operator=(const Logger&) = delete;

@@ -3,6 +3,9 @@
 #include <commctrl.h>
 #include <shellapi.h>
 
+#include <cinttypes>
+#include <cstdio>
+
 #include "livepin/core/utf8.h"
 #include "livepin/platform/logger.h"
 #include "livepin/platform/win32_dpi.h"
@@ -202,6 +205,14 @@ Status Application::Initialize(HINSTANCE hinstance, const AppLaunchOptions& opti
         return win_st;
     }
 
+    if (Status sel_st = selector_overlay_.Initialize(hinstance_); !sel_st.ok()) {
+        host_hwnd_.Reset();
+        return sel_st;
+    }
+    selector_overlay_.SetCompletionCallback([this](const SelectionOutcome& outcome) {
+        OnSelectionCompleted(outcome);
+    });
+
     hotkey_manager_.AttachWindow(host_hwnd_.Get());
     hotkey_manager_.SetCallback([this](HotkeyAction action) { OnHotkeyTriggered(action); });
     hotkey_manager_.ApplyConfig(config_.hotkeys);
@@ -212,11 +223,32 @@ Status Application::Initialize(HINSTANCE hinstance, const AppLaunchOptions& opti
             hinstance_,
             L"LivePin - 动态屏幕效率工具");
         !tray_st.ok()) {
+        selector_overlay_.Shutdown();
         hotkey_manager_.UnregisterAll();
         host_hwnd_.Reset();
         return tray_st;
     }
     tray_controller_.UpdateHotkeyStatus(hotkey_manager_.Entries());
+
+    if (options_.benchmark_selector_cycles > 0) {
+        auto bench = selector_overlay_.RunBenchmarkCycles(options_.benchmark_selector_cycles);
+        if (bench.ok()) {
+            const auto& r = bench.value();
+            LIVEPIN_LOG_INFO(
+                "Benchmark",
+                "Selector %u cycles: avg=%.2f ms, p95=%.2f ms, max=%.2f ms | GDI %u->%u | USER %u->%u",
+                static_cast<unsigned>(r.cycles_executed),
+                r.avg_wakeup_ms,
+                r.p95_wakeup_ms,
+                r.max_wakeup_ms,
+                static_cast<unsigned>(r.gdi_handles_before),
+                static_cast<unsigned>(r.gdi_handles_after),
+                static_cast<unsigned>(r.user_handles_before),
+                static_cast<unsigned>(r.user_handles_after));
+        } else {
+            LIVEPIN_LOG_ERROR("Benchmark", "Selector benchmark failed: %s", bench.status().message.c_str());
+        }
+    }
 
     if (options_.smoke_test_exit_ms > 0) {
         ::SetTimer(host_hwnd_.Get(), kSmokeTestTimerId, options_.smoke_test_exit_ms, nullptr);
@@ -255,6 +287,7 @@ void Application::Shutdown() noexcept {
     }
     LIVEPIN_LOG_INFO("App", "Shutting down LivePin cleanly");
 
+    selector_overlay_.Shutdown();
     tray_controller_.Shutdown();
     hotkey_manager_.UnregisterAll();
     host_hwnd_.Reset();
@@ -328,22 +361,81 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
 
 void Application::OnHotkeyTriggered(HotkeyAction action) {
     LIVEPIN_LOG_INFO("App", "Hotkey action triggered: %s", HotkeyActionToDisplayName(action));
-    // M0 foundation skeleton: dispatches hotkey event and confirms active pipeline;
-    // M1..M4 connect RegionSelectorOverlay, LivePipWindow, GifRecordingPipeline, and LiveStickyWindow here.
+    SelectorEntryIntent intent = SelectorEntryIntent::kUnifiedPrompt;
     switch (action) {
         case HotkeyAction::kRegionSelect:
-            tray_controller_.ShowBalloonNotification(L"LivePin", L"智能框选器将在 M1 里程碑接入");
+            intent = SelectorEntryIntent::kUnifiedPrompt;
             break;
         case HotkeyAction::kLiveSticky:
-            tray_controller_.ShowBalloonNotification(L"LivePin", L"活贴纸截图引擎将在 M4 里程碑接入");
+            intent = SelectorEntryIntent::kDirectLiveSticky;
             break;
         case HotkeyAction::kLivePip:
-            tray_controller_.ShowBalloonNotification(L"LivePin", L"局部画中画置顶将在 M2 里程碑接入");
+            intent = SelectorEntryIntent::kDirectLivePip;
             break;
         case HotkeyAction::kInstantGif:
-            tray_controller_.ShowBalloonNotification(L"LivePin", L"极速框选录 GIF 将在 M3 里程碑接入");
+            intent = SelectorEntryIntent::kDirectInstantGif;
             break;
     }
+
+    double wakeup_ms = 0.0;
+    const Status st = selector_overlay_.Activate(intent, &wakeup_ms);
+    if (!st.ok()) {
+        LIVEPIN_LOG_ERROR("App", "Failed to activate region selector: %s", st.message.c_str());
+    } else {
+        LIVEPIN_LOG_INFO("App", "Region selector activated in %.2f ms", wakeup_ms);
+    }
+}
+
+void Application::OnSelectionCompleted(const SelectionOutcome& outcome) {
+    if (outcome.action == SelectorAction::kCancel || outcome.action == SelectorAction::kNone) {
+        LIVEPIN_LOG_INFO("App", "Region selection cancelled by user");
+        return;
+    }
+
+    const char* action_name = "Unknown";
+    const wchar_t* action_cn = L"未知动作";
+    switch (outcome.action) {
+        case SelectorAction::kConfirmLivePip:
+            action_name = "LivePiP";
+            action_cn = L"画中画置顶 (M2 接入)";
+            break;
+        case SelectorAction::kConfirmInstantGif:
+            action_name = "InstantGIF";
+            action_cn = L"极速录 GIF (M3 接入)";
+            break;
+        case SelectorAction::kConfirmLiveSticky:
+            action_name = "LiveSticky";
+            action_cn = L"活贴纸截图 (M4 接入)";
+            break;
+        default:
+            break;
+    }
+
+    LIVEPIN_LOG_INFO(
+        "App",
+        "Selection confirmed -> %s | rect=(%d,%d %dx%d) | target_hwnd=0x%" PRIX64 " | rel=(%d,%d %dx%d)",
+        action_name,
+        static_cast<int>(outcome.selection_rect.x),
+        static_cast<int>(outcome.selection_rect.y),
+        static_cast<int>(outcome.selection_rect.width),
+        static_cast<int>(outcome.selection_rect.height),
+        outcome.target_window_id,
+        static_cast<int>(outcome.window_relative_rect.x),
+        static_cast<int>(outcome.window_relative_rect.y),
+        static_cast<int>(outcome.window_relative_rect.width),
+        static_cast<int>(outcome.window_relative_rect.height));
+
+    wchar_t summary[160]{};
+    std::swprintf(
+        summary,
+        sizeof(summary) / sizeof(summary[0]),
+        L"已锁定选区 %d \u00D7 %d @ (%d, %d) -> %ls",
+        static_cast<int>(outcome.selection_rect.width),
+        static_cast<int>(outcome.selection_rect.height),
+        static_cast<int>(outcome.selection_rect.x),
+        static_cast<int>(outcome.selection_rect.y),
+        action_cn);
+    tray_controller_.ShowBalloonNotification(L"LivePin 智能框选完成", summary);
 }
 
 void Application::OnTrayCommand(TrayCommand cmd) {

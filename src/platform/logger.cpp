@@ -88,6 +88,12 @@ Logger& Logger::Instance() noexcept {
     return instance;
 }
 
+Logger::Logger() noexcept {
+    // Guarantee LoggerState completes construction before Logger so C++ reverse-order
+    // static destruction always runs ~Logger() BEFORE ~LoggerState().
+    (void)GetState();
+}
+
 Logger::~Logger() noexcept {
     Shutdown();
 }

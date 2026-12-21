@@ -48,6 +48,7 @@
 - [04 - 企业级研发流程与工程规范 (Engineering Standards)](docs/04-ENGINEERING-STANDARDS.md)
 - [05 - 里程碑路线图与交付标准 (Roadmap)](docs/05-ROADMAP.md)
 - [06 - M0 技术设计说明：工程底座与工具链适配 (M0 Technical Design)](docs/06-M0-TECHNICAL-DESIGN.md)
+- [07 - M1 技术设计说明：统一极速智能框选器 (M1 Technical Design)](docs/07-M1-TECHNICAL-DESIGN.md)
 - [Agent 协作与工程上下文规范](AGENTS.md)
 
 ---
