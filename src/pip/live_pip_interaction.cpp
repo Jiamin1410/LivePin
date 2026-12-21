@@ -1,5 +1,7 @@
 #include "livepin/pip/live_pip_window.h"
 
+#include <dwmapi.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cwchar>
@@ -376,10 +378,27 @@ LRESULT LivePipWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
             return 0;
 
         case WM_MOUSEWHEEL: {
-            const int delta = GET_WHEEL_DELTA_WPARAM(wparam);
-            const int notches = (delta >= 0) ? std::max(1, delta / WHEEL_DELTA)
-                                             : std::min(-1, delta / WHEEL_DELTA);
-            if ((LOWORD(wparam) & MK_CONTROL) != 0) {
+            const bool ctrl_down = (LOWORD(wparam) & MK_CONTROL) != 0;
+            int total_delta = GET_WHEEL_DELTA_WPARAM(wparam);
+
+            // Coalesce any queued WM_MOUSEWHEEL events with matching Ctrl modifier so VSync-aligned
+            // zoom remains zero-lag even during fast mouse wheel spins.
+            MSG next_msg{};
+            while (::PeekMessageW(&next_msg, hwnd, WM_MOUSEWHEEL, WM_MOUSEWHEEL, PM_NOREMOVE)) {
+                const bool next_ctrl = (LOWORD(next_msg.wParam) & MK_CONTROL) != 0;
+                if (next_ctrl != ctrl_down) {
+                    break;
+                }
+                ::PeekMessageW(&next_msg, hwnd, WM_MOUSEWHEEL, WM_MOUSEWHEEL, PM_REMOVE);
+                total_delta += GET_WHEEL_DELTA_WPARAM(next_msg.wParam);
+            }
+
+            if (total_delta == 0) {
+                return 0;
+            }
+            const int notches = (total_delta > 0) ? std::max(1, total_delta / WHEEL_DELTA)
+                                                  : std::min(-1, total_delta / WHEEL_DELTA);
+            if (ctrl_down) {
                 opacity_percent_ = StepPipOpacityPercent(opacity_percent_, notches);
                 ApplyWindowAlpha();
             } else {
@@ -395,7 +414,7 @@ LRESULT LivePipWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
                     CurrentMonitorWorkArea(),
                     &scale_);
                 if (mode_ == PipProjectionMode::kFixedScreenCapture) {
-                    // Single atomic syscall updates pos + size + opacity + stretched image (0 blank frames!)
+                    ::DwmFlush();
                     PresentFallbackAtomic(zoomed);
                 } else {
                     ResizeDwmWindowSmooth(cur, zoomed);

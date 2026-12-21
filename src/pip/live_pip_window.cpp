@@ -40,9 +40,7 @@ LivePipWindow::~LivePipWindow() noexcept {
 Status LivePipWindow::EnsureWindowClassRegistered(HINSTANCE hinstance) noexcept {
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
-    // Omit CS_DROPSHADOW (its OS-owned SysShadow HWND ignores WDA_EXCLUDEFROMCAPTURE and
-    // ghosts into fixed-screen captures when dragging) and omit CS_HREDRAW/CS_VREDRAW
-    // to prevent GDI full-surface wipe flicker during mouse-wheel zooming.
+    // Omit CS_DROPSHADOW (OS SysShadow leaks into fallback captures) and CS_HREDRAW/CS_VREDRAW.
     wc.style = CS_DBLCLKS;
     wc.lpfnWndProc = &LivePipWindow::WndProc;
     wc.hInstance = hinstance;
@@ -87,9 +85,7 @@ Status LivePipWindow::Create(
         source_hwnd_ = nullptr;
     }
 
-    // Verify the user's selection predominantly (>= 80% area) lies within the bound target window.
-    // If the user intentionally dragged across two windows or empty desktop, automatically use
-    // Fixed Screen Coordinate Sampling mode so nothing is cropped or stretched!
+    // Require >= 80% overlap with bound target HWND; otherwise use Fixed Screen sampling.
     PhysicalRect effective_selection = fixed_screen_source_rect_;
     if (source_hwnd_ != nullptr) {
         const PhysicalRect full_win_rc = QueryWindowScreenRect(source_hwnd_);
@@ -109,29 +105,19 @@ Status LivePipWindow::Create(
         work_area = monitors[static_cast<size_t>(mon_idx)].work_area;
     }
 
-    const PhysicalRect init_bounds = ComputeInitialPipWindowBounds(
-        effective_selection,
-        work_area,
-        kBorderThicknessPx);
+    const PhysicalRect init_bounds = ComputeInitialPipWindowBounds(effective_selection, work_area, kBorderThicknessPx);
     base_content_size_ = PhysicalSize{
         std::max(1, init_bounds.width - kBorderThicknessPx * 2),
         std::max(1, init_bounds.height - kBorderThicknessPx * 2)};
 
-    // Start WITHOUT WS_EX_LAYERED; DWM mode stays pure non-layered at 100% opacity to avoid
-    // win32k layered surface reallocation flicker on wheel zoom; ScreenFallback enables ULW below.
+    // Start non-layered for DWM mode at 100% opacity; ScreenFallback enables ULW below.
     HWND hwnd = ::CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
         kPipWindowClass,
         L"LivePin PiP",
         WS_POPUP,
-        init_bounds.x,
-        init_bounds.y,
-        init_bounds.width,
-        init_bounds.height,
-        nullptr,
-        nullptr,
-        hinstance_,
-        this);
+        init_bounds.x, init_bounds.y, init_bounds.width, init_bounds.height,
+        nullptr, nullptr, hinstance_, this);
     if (hwnd == nullptr) {
         const DWORD err = ::GetLastError();
         LIVEPIN_LOG_WIN32("PiP", "CreateWindowExW", err);
@@ -187,8 +173,7 @@ bool LivePipWindow::InitializeDwmProjection() noexcept {
     if (!dwm_thumbnail_.Register(hwnd_.Get(), source_hwnd_).ok()) {
         return false;
     }
-    // Validate that DWM actually exposes a non-empty surface for this HWND;
-    // otherwise unregister and fall back to Fixed Screen Coordinate capture.
+    // Validate non-empty DWM surface; otherwise fall back to Fixed Screen sampling.
     const auto src_sz = dwm_thumbnail_.QuerySourceSize();
     if (!src_sz.ok() || src_sz.value().IsEmpty()) {
         dwm_thumbnail_.Reset();
@@ -207,22 +192,17 @@ void LivePipWindow::SyncDwmThumbnailToClientSize(int32_t cw, int32_t ch) noexcep
     const int32_t safe_w = std::max<int32_t>(1, cw);
     const int32_t safe_h = std::max<int32_t>(1, ch);
     const PhysicalRect dst_rect{
-        kBorderThicknessPx,
-        kBorderThicknessPx,
+        kBorderThicknessPx, kBorderThicknessPx,
         std::max(1, safe_w - kBorderThicknessPx * 2),
         std::max(1, safe_h - kBorderThicknessPx * 2)};
-
     if (source_state_ != PipSourceState::kActive) {
         (void)dwm_thumbnail_.UpdateRegion(PhysicalRect{0, 0, 1, 1}, dst_rect, 0, false);
         return;
     }
-
-    auto src_sz_res = dwm_thumbnail_.QuerySourceSize();
-    if (!src_sz_res.ok()) {
-        return;
+    if (const auto src_sz = dwm_thumbnail_.QuerySourceSize(); src_sz.ok()) {
+        const PhysicalRect src_crop = ResolveDwmSourceRectFromNormalized(normalized_crop_, src_sz.value());
+        (void)dwm_thumbnail_.UpdateRegion(src_crop, dst_rect, 255, true);
     }
-    const PhysicalRect src_crop = ResolveDwmSourceRectFromNormalized(normalized_crop_, src_sz_res.value());
-    (void)dwm_thumbnail_.UpdateRegion(src_crop, dst_rect, 255, true);
 }
 
 void LivePipWindow::SyncDwmThumbnailProperties() noexcept {
@@ -231,46 +211,45 @@ void LivePipWindow::SyncDwmThumbnailProperties() noexcept {
     }
     RECT client_rc{};
     ::GetClientRect(hwnd_.Get(), &client_rc);
-    SyncDwmThumbnailToClientSize(
-        client_rc.right - client_rc.left,
-        client_rc.bottom - client_rc.top);
+    SyncDwmThumbnailToClientSize(client_rc.right - client_rc.left, client_rc.bottom - client_rc.top);
 }
 
 void LivePipWindow::ResizeDwmWindowSmooth(
-    const PhysicalRect& current_bounds,
+    const PhysicalRect& /*current_bounds*/,
     const PhysicalRect& target_bounds) noexcept {
     if (!hwnd_.IsValid() || target_bounds.IsEmpty()) {
         return;
     }
 
-    const bool growing =
-        target_bounds.width > current_bounds.width ||
-        target_bounds.height > current_bounds.height;
+    // Pre-query DWM source size BEFORE DwmFlush() so zero extra ALPC round-trips run
+    // between SetWindowPos and DwmUpdateThumbnailProperties inside the VSync window.
+    bool has_thumb_update = false;
+    PhysicalRect src_crop{0, 0, 1, 1};
+    const PhysicalRect dst_rect{
+        kBorderThicknessPx, kBorderThicknessPx,
+        std::max(1, target_bounds.width - kBorderThicknessPx * 2),
+        std::max(1, target_bounds.height - kBorderThicknessPx * 2)};
+    uint8_t thumb_opacity = 0;
+    bool thumb_visible = false;
+    if (dwm_thumbnail_.IsValid()) {
+        if (source_state_ != PipSourceState::kActive) {
+            has_thumb_update = true;
+        } else if (const auto src_sz = dwm_thumbnail_.QuerySourceSize(); src_sz.ok()) {
+            src_crop = ResolveDwmSourceRectFromNormalized(normalized_crop_, src_sz.value());
+            thumb_opacity = 255;
+            thumb_visible = true;
+            has_thumb_update = true;
+        }
+    }
 
+    ::DwmFlush();
     suppress_wm_size_sync_ = true;
-    if (growing) {
-        // Grow-First: expand DWM thumbnail destination BEFORE enlarging HWND so newly exposed
-        // edges are immediately filled by the live GPU thumbnail (never dark gray background!).
-        SyncDwmThumbnailToClientSize(target_bounds.width, target_bounds.height);
-        ::SetWindowPos(
-            hwnd_.Get(),
-            HWND_TOPMOST,
-            target_bounds.x,
-            target_bounds.y,
-            target_bounds.width,
-            target_bounds.height,
-            SWP_NOACTIVATE);
-    } else {
-        // Shrink-Second: shrink HWND BEFORE shrinking DWM thumbnail so clipped edges never flash!
-        ::SetWindowPos(
-            hwnd_.Get(),
-            HWND_TOPMOST,
-            target_bounds.x,
-            target_bounds.y,
-            target_bounds.width,
-            target_bounds.height,
-            SWP_NOACTIVATE);
-        SyncDwmThumbnailToClientSize(target_bounds.width, target_bounds.height);
+    ::SetWindowPos(
+        hwnd_.Get(), nullptr,
+        target_bounds.x, target_bounds.y, target_bounds.width, target_bounds.height,
+        SWP_NOZORDER | SWP_NOACTIVATE);
+    if (has_thumb_update) {
+        (void)dwm_thumbnail_.UpdateRegion(src_crop, dst_rect, thumb_opacity, thumb_visible);
     }
     suppress_wm_size_sync_ = false;
     ::RedrawWindow(hwnd_.Get(), nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
@@ -352,14 +331,8 @@ bool LivePipWindow::CaptureFallbackFrame() noexcept {
 
     HGDIOBJ old_bmp = ::SelectObject(fallback_dc_.Get(), fallback_bmp_.Get());
     const BOOL ok = ::BitBlt(
-        fallback_dc_.Get(),
-        0,
-        0,
-        sw,
-        sh,
-        screen_dc.Get(),
-        fixed_screen_source_rect_.x,
-        fixed_screen_source_rect_.y,
+        fallback_dc_.Get(), 0, 0, sw, sh,
+        screen_dc.Get(), fixed_screen_source_rect_.x, fixed_screen_source_rect_.y,
         SRCCOPY);
     ::SelectObject(fallback_dc_.Get(), old_bmp);
     if (!ok) {
@@ -432,12 +405,7 @@ void LivePipWindow::SetClickThrough(bool enabled) noexcept {
     ::SetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE, ex_style);
     ApplyWindowAlpha();
     ::SetWindowPos(
-        hwnd_.Get(),
-        HWND_TOPMOST,
-        0,
-        0,
-        0,
-        0,
+        hwnd_.Get(), HWND_TOPMOST, 0, 0, 0, 0,
         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     ::InvalidateRect(hwnd_.Get(), nullptr, FALSE);
     if (on_state_changed_) {
