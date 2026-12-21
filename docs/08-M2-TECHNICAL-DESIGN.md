@@ -35,3 +35,5 @@
   - 源窗口最小化：自动隐藏失效缩略图并呈现清晰微标 **“源窗口已最小化（双击恢复）”**；
   - 源窗口关闭：优雅提示 **“源窗口已关闭（Esc/右键关闭）”**；
 - 开启 `WS_EX_TRANSPARENT` 鼠标点击穿透后，系统托盘右键菜单动态浮现 **`[解除所有画中画鼠标穿透]`** 与 **`[关闭所有画中画置顶]`**，形成完整闭环交互。
+- **逐像素透明桌面宠物与 GPU OSD 悬浮层过滤**：针对桌面宠物（如 WPF `AllowsTransparency` 驱动的 `UpdateLayeredWindow` 全屏透明画布，`WS_EX_LAYERED` 且 `GetLayeredWindowAttributes` 返回 `FALSE`）及 `alpha < 32` 的显卡全屏 OSD（如 `NVIDIA GeForce Overlay`），在 `WindowEnumerator` 预扫描阶段精准剔除，防止其劫持下方真实应用窗口导致画中画投影出全透明灰底；跨多窗口框选（单窗重合度 `< 80%`）则自动无缝降级为固定屏幕坐标监控模式。
+

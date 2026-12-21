@@ -53,6 +53,12 @@ void TestOpacitySteppingAndInitialPlacement() {
     LP_EXPECT_EQ(livepin::OpacityPercentToAlphaByte(100), static_cast<uint8_t>(255));
     LP_EXPECT_EQ(livepin::OpacityPercentToAlphaByte(15), static_cast<uint8_t>(38));
 
+    const auto mid_rc = livepin::ComputeInitialPipWindowBounds(
+        {100, 100, 300, 200},
+        {0, 0, 2560, 1560},
+        2);
+    LP_EXPECT_EQ(mid_rc, (livepin::PhysicalRect{114, 114, 304, 204}));
+
     const auto init_rc = livepin::ComputeInitialPipWindowBounds(
         {2400, 1500, 300, 200},
         {0, 0, 2560, 1560},

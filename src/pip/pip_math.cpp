@@ -140,9 +140,12 @@ PhysicalRect ComputeInitialPipWindowBounds(
     const int32_t w = std::max(kPipMinWidthPx, selection_screen_rect.width + b * 2);
     const int32_t h = std::max(kPipMinHeightPx, selection_screen_rect.height + b * 2);
 
+    // Subtle +16px pop-out offset so the newly spawned floating PiP card is immediately
+    // distinguishable from the underlying source region at 1:1 scale.
+    constexpr int32_t kPopOutOffsetPx = 16;
     PhysicalRect candidate{
-        selection_screen_rect.x - b,
-        selection_screen_rect.y - b,
+        selection_screen_rect.x - b + kPopOutOffsetPx,
+        selection_screen_rect.y - b + kPopOutOffsetPx,
         w,
         h};
 

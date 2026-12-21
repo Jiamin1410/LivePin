@@ -53,7 +53,44 @@ bool IsExcludedShellClass(HWND hwnd) noexcept {
     }
     return std::wcscmp(cls_name, L"Progman") == 0 ||
            std::wcscmp(cls_name, L"WorkerW") == 0 ||
+           std::wcscmp(cls_name, L"Shell_TrayWnd") == 0 ||
+           std::wcscmp(cls_name, L"Shell_SecondaryTrayWnd") == 0 ||
            std::wcscmp(cls_name, L"Windows.UI.Core.CoreWindow") == 0;
+}
+
+// Filters out transparent desktop pets (e.g. WPF AllowsTransparency UpdateLayeredWindow),
+// alpha=0 GPU overlays (e.g. NVIDIA GeForce Overlay), drop-shadow helper frames, and non-activatable OSDs.
+bool IsTransparentOrOverlaySpriteWindow(HWND hwnd, LONG_PTR style, LONG_PTR ex_style) noexcept {
+    if ((ex_style & WS_EX_TRANSPARENT) != 0) {
+        return true;
+    }
+    if ((ex_style & WS_EX_NOACTIVATE) != 0) {
+        return true;
+    }
+    // Floating tool-windows without standard titlebar/appwindow frame (OSD popups, tray helpers)
+    if ((ex_style & WS_EX_TOOLWINDOW) != 0 &&
+        (ex_style & WS_EX_APPWINDOW) == 0 &&
+        (style & WS_CAPTION) == 0) {
+        return true;
+    }
+    if ((ex_style & WS_EX_LAYERED) != 0) {
+        COLORREF color_key = 0;
+        BYTE alpha = 255;
+        DWORD flags = 0;
+        // GetLayeredWindowAttributes returns FALSE for UpdateLayeredWindow (ULW) per-pixel alpha
+        // sprites (desktop pets, custom shadow frames, splash sprites), which DWM thumbnails
+        // cannot project as opaque windows and which must not occlude underlying real apps.
+        if (!::GetLayeredWindowAttributes(hwnd, &color_key, &alpha, &flags)) {
+            return true;
+        }
+        if ((flags & LWA_ALPHA) != 0 && alpha < 32) {
+            return true;
+        }
+        if ((flags & LWA_COLORKEY) != 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 struct ChildEnumContext {
@@ -130,12 +167,10 @@ BOOL CALLBACK EnumTopLevelProc(HWND hwnd, LPARAM lparam) noexcept {
         return TRUE;
     }
 
+    const LONG_PTR style = ::GetWindowLongPtrW(hwnd, GWL_STYLE);
     const LONG_PTR ex_style = ::GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-    if ((ex_style & WS_EX_TRANSPARENT) != 0 || (ex_style & WS_EX_NOACTIVATE) != 0) {
-        // Skip click-through overlays and non-interactive floating tooltips
-        if ((ex_style & WS_EX_TRANSPARENT) != 0) {
-            return TRUE;
-        }
+    if (IsTransparentOrOverlaySpriteWindow(hwnd, style, ex_style)) {
+        return TRUE;
     }
 
     if (IsWindowCloaked(hwnd) || IsExcludedShellClass(hwnd)) {

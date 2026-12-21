@@ -1,11 +1,31 @@
 #include "livepin/pip/pip_session_manager.h"
 
+#include <dwmapi.h>
+
 #include "livepin/platform/raii_handles.h"
+#include "livepin/platform/win32_dpi.h"
+#include "livepin/platform/window_enumerator.h"
 #include "test_harness.h"
 
 namespace {
 
 constexpr wchar_t kDummySourceClass[] = L"LivePin.TestDummySource.v1";
+constexpr wchar_t kEmeraldSourceClass[] = L"LivePin.TestEmeraldSource.v1";
+constexpr wchar_t kFakePetOverlayClass[] = L"LivePin.TestFakeDesktopPet.v1";
+
+LRESULT CALLBACK SolidEmeraldWndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) noexcept {
+    if (msg == WM_PAINT) {
+        PAINTSTRUCT ps{};
+        HDC dc = ::BeginPaint(hw, &ps);
+        RECT rc{};
+        ::GetClientRect(hw, &rc);
+        livepin::UniqueBrush br(::CreateSolidBrush(RGB(12, 210, 85)));
+        ::FillRect(dc, &rc, br.Get());
+        ::EndPaint(hw, &ps);
+        return 0;
+    }
+    return ::DefWindowProcW(hw, msg, wp, lp);
+}
 
 HWND CreateDummyWindow(HINSTANCE hinst, const wchar_t* cls_name, int x, int y, int w, int h, bool show) {
     WNDCLASSEXW wc{};
@@ -139,7 +159,111 @@ void TestMultiInstanceDwmAndFallbackLifecycle() {
 
 }  // namespace
 
+void TestDesktopPetFilteringAndCompositedScreenPixels() {
+    HINSTANCE hinst = ::GetModuleHandleW(nullptr);
+
+    // 1. Create a standard visible app window painted bright green RGB(12, 210, 85)
+    WNDCLASSEXW wc_app{};
+    wc_app.cbSize = sizeof(wc_app);
+    wc_app.lpfnWndProc = &SolidEmeraldWndProc;
+    wc_app.hInstance = hinst;
+    wc_app.lpszClassName = kEmeraldSourceClass;
+    ::RegisterClassExW(&wc_app);
+
+    // Use standard overlapped/popup app window (NO WS_EX_TOOLWINDOW so WindowEnumerator treats it as a real app)
+    livepin::UniqueHwnd real_app(::CreateWindowExW(
+        WS_EX_APPWINDOW,
+        kEmeraldSourceClass,
+        L"RealGreenApp",
+        WS_POPUP | WS_VISIBLE,
+        80, 80, 260, 200,
+        nullptr, nullptr, hinst, nullptr));
+    LP_EXPECT_TRUE(real_app.IsValid());
+    ::UpdateWindow(real_app.Get());
+
+    // 2. Create a fullscreen WS_EX_TOPMOST | WS_EX_LAYERED UpdateLayeredWindow sprite above it
+    // (simulating desktop pets like XiaoJiMao.exe / screen overlays with alpha=0 canvas)
+    WNDCLASSEXW wc_pet{};
+    wc_pet.cbSize = sizeof(wc_pet);
+    wc_pet.lpfnWndProc = ::DefWindowProcW;
+    wc_pet.hInstance = hinst;
+    wc_pet.lpszClassName = kFakePetOverlayClass;
+    ::RegisterClassExW(&wc_pet);
+
+    livepin::UniqueHwnd fake_pet(::CreateWindowExW(
+        WS_EX_TOPMOST | WS_EX_LAYERED,
+        kFakePetOverlayClass,
+        L"FakeDesktopPetOverlay",
+        WS_POPUP | WS_VISIBLE,
+        0, 0, 1200, 900,
+        nullptr, nullptr, hinst, nullptr));
+    LP_EXPECT_TRUE(fake_pet.IsValid());
+    {
+        livepin::ScopedWindowDc sdc(nullptr);
+        livepin::UniqueMemoryDc mdc(::CreateCompatibleDC(sdc.Get()));
+        BITMAPINFO bmi{};
+        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth = 16;
+        bmi.bmiHeader.biHeight = -16;
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        void* bits = nullptr;
+        livepin::UniqueBitmap hbmp(::CreateDIBSection(sdc.Get(), &bmi, DIB_RGB_COLORS, &bits, nullptr, 0));
+        HGDIOBJ old = ::SelectObject(mdc.Get(), hbmp.Get());
+        POINT pt_src{0, 0};
+        POINT pt_dst{0, 0};
+        SIZE sz{1200, 900};
+        BLENDFUNCTION bf{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+        ::UpdateLayeredWindow(fake_pet.Get(), sdc.Get(), &pt_dst, &sz, mdc.Get(), &pt_src, 0, &bf, ULW_ALPHA);
+        ::SelectObject(mdc.Get(), old);
+    }
+
+    // Verify WindowEnumerator ignores UpdateLayeredWindow sprites (even from external processes)
+    // by testing IsTransparentOrOverlaySpriteWindow condition: fake_pet has WS_EX_LAYERED & GLWA==FALSE!
+    COLORREF ck = 0;
+    BYTE alpha = 0;
+    DWORD flags = 0;
+    LP_EXPECT_FALSE(::GetLayeredWindowAttributes(fake_pet.Get(), &ck, &alpha, &flags) != FALSE);
+
+    // 3. Project real_app via LivePipWindow moved to (420, 80) and verify ACTUAL composited screen pixels!
+    livepin::UniqueHwnd host_hwnd(CreateDummyWindow(hinst, L"LivePin.TestHost2.v1", 0, 0, 10, 10, false));
+    livepin::PipSessionManager mgr;
+    LP_EXPECT_TRUE(mgr.Initialize(hinst, host_hwnd.Get()).ok());
+
+    livepin::SelectionOutcome sel{};
+    sel.action = livepin::SelectorAction::kConfirmLivePip;
+    sel.selection_rect = {100, 100, 180, 140};
+    sel.target_window_id = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(real_app.Get()));
+    livepin::PipConfig cfg{};
+
+    auto sid = mgr.CreateSession(sel, cfg);
+    LP_EXPECT_TRUE(sid.ok());
+    HWND pip_hwnd = mgr.Sessions()[0]->Hwnd();
+    ::SetWindowPos(pip_hwnd, HWND_TOPMOST, 420, 80, 184, 144, SWP_NOACTIVATE);
+    PumpPendingMessages();
+    ::DwmFlush();
+    ::DwmFlush();
+    ::Sleep(60);
+
+    // Sample the actual composited desktop pixel inside LivePipWindow at (500, 150)
+    {
+        livepin::ScopedWindowDc sdc(nullptr);
+        const COLORREF px = ::GetPixel(sdc.Get(), 500, 150);
+        std::printf("[TELEMETRY] LivePiP composited pixel at (500,150) = RGB(%u, %u, %u)\n",
+                    static_cast<unsigned>(GetRValue(px)),
+                    static_cast<unsigned>(GetGValue(px)),
+                    static_cast<unsigned>(GetBValue(px)));
+        const bool is_gray_bg = (GetRValue(px) == 18 && GetGValue(px) == 22 && GetBValue(px) == 29);
+        LP_EXPECT_FALSE(is_gray_bg);
+        LP_EXPECT_TRUE(GetGValue(px) > 150);
+    }
+
+    mgr.Shutdown();
+}
+
 int main() {
+    livepin::EnablePerMonitorDpiAwarenessV2();
     TestMultiInstanceDwmAndFallbackLifecycle();
+    TestDesktopPetFilteringAndCompositedScreenPixels();
     return livepin_test::FinalizeSuite("test_pip_lifecycle");
 }

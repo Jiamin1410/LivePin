@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cwchar>
 
 #include "livepin/platform/win32_dpi.h"
 
@@ -136,7 +137,14 @@ void LivePipWindow::ShowContextMenu(POINT screen_pt) noexcept {
             L"切换回窗口实时合成模式 (DWM 零CPU)");
     }
 
-    ::AppendMenuW(menu.Get(), MF_STRING, kCmdResetTransform, L"重置 100% 尺寸与不透明度");
+    wchar_t reset_lbl[96]{};
+    std::swprintf(
+        reset_lbl,
+        96,
+        L"重置 100%% 尺寸与不透明度 (当前 %d%% · 透明 %d%%)",
+        static_cast<int>(std::lround(scale_ * 100.0f)),
+        static_cast<int>(opacity_percent_));
+    ::AppendMenuW(menu.Get(), MF_STRING, kCmdResetTransform, reset_lbl);
     ::AppendMenuW(menu.Get(), MF_SEPARATOR, 0, nullptr);
     ::AppendMenuW(menu.Get(), MF_STRING, kCmdCloseSingle, L"关闭此画中画 (Esc)");
     ::AppendMenuW(menu.Get(), MF_STRING, kCmdCloseAll, L"关闭全部画中画");
@@ -305,6 +313,18 @@ LRESULT LivePipWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
         case WM_KEYDOWN:
             if (wparam == VK_ESCAPE && on_close_request_) {
                 on_close_request_(session_id_, false);
+                return 0;
+            }
+            if (wparam == '0') {
+                ResetScaleAndOpacity();
+                return 0;
+            }
+            if (wparam == 'T') {
+                SetClickThrough(!click_through_);
+                return 0;
+            }
+            if (wparam == VK_RETURN || wparam == VK_SPACE) {
+                WakeSourceWindow();
                 return 0;
             }
             break;

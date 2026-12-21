@@ -39,7 +39,7 @@ LivePipWindow::~LivePipWindow() noexcept {
 Status LivePipWindow::EnsureWindowClassRegistered(HINSTANCE hinstance) noexcept {
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
-    wc.style = CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS;
+    wc.style = CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS | CS_DROPSHADOW;
     wc.lpfnWndProc = &LivePipWindow::WndProc;
     wc.hInstance = hinstance;
     wc.hCursor = ::LoadCursorW(nullptr, IDC_SIZEALL);
@@ -83,22 +83,30 @@ Status LivePipWindow::Create(
         source_hwnd_ = nullptr;
     }
 
-    // Compute normalized sub-region relative to GetWindowRect(source_hwnd_) so DWM's
-    // shadow-inclusive surface origin maps with 0-pixel offset on Windows 10/11.
+    // Verify the user's selection predominantly (>= 80% area) lies within the bound target window.
+    // If the user intentionally dragged across two windows or empty desktop, automatically use
+    // Fixed Screen Coordinate Sampling mode so nothing is cropped or stretched!
+    PhysicalRect effective_selection = fixed_screen_source_rect_;
     if (source_hwnd_ != nullptr) {
         const PhysicalRect full_win_rc = QueryWindowScreenRect(source_hwnd_);
-        normalized_crop_ = ComputeNormalizedWindowCrop(fixed_screen_source_rect_, full_win_rc);
+        const PhysicalRect overlap = IntersectRects(fixed_screen_source_rect_, full_win_rc);
+        if (overlap.Area() * 100 < fixed_screen_source_rect_.Area() * 80) {
+            source_hwnd_ = nullptr;
+        } else {
+            effective_selection = overlap;
+            normalized_crop_ = ComputeNormalizedWindowCrop(effective_selection, full_win_rc);
+        }
     }
 
     const auto monitors = EnumerateDisplayMonitors();
     PhysicalRect work_area{};
-    const int mon_idx = FindMonitorIndexForRect(fixed_screen_source_rect_, monitors.data(), monitors.size());
+    const int mon_idx = FindMonitorIndexForRect(effective_selection, monitors.data(), monitors.size());
     if (mon_idx >= 0) {
         work_area = monitors[static_cast<size_t>(mon_idx)].work_area;
     }
 
     const PhysicalRect init_bounds = ComputeInitialPipWindowBounds(
-        fixed_screen_source_rect_,
+        effective_selection,
         work_area,
         kBorderThicknessPx);
     base_content_size_ = PhysicalSize{
@@ -163,6 +171,13 @@ bool LivePipWindow::InitializeDwmProjection() noexcept {
         return false;
     }
     if (!dwm_thumbnail_.Register(hwnd_.Get(), source_hwnd_).ok()) {
+        return false;
+    }
+    // Validate that DWM actually exposes a non-empty surface for this HWND;
+    // otherwise unregister and fall back to Fixed Screen Coordinate capture.
+    const auto src_sz = dwm_thumbnail_.QuerySourceSize();
+    if (!src_sz.ok() || src_sz.value().IsEmpty()) {
+        dwm_thumbnail_.Reset();
         return false;
     }
     source_state_ = ::IsIconic(source_hwnd_) ? PipSourceState::kSourceMinimized : PipSourceState::kActive;
