@@ -203,6 +203,11 @@ void TrayController::UpdateHotkeyStatus(const std::vector<HotkeyRegistrationEntr
     hotkey_entries_ = entries;
 }
 
+void TrayController::UpdatePipSessionCounts(size_t active_pips, size_t click_through_pips) noexcept {
+    active_pip_count_ = active_pips;
+    click_through_pip_count_ = click_through_pips;
+}
+
 Status TrayController::ShowBalloonNotification(std::wstring_view title, std::wstring_view info) noexcept {
     if (!icon_added_ || owner_hwnd_ == nullptr) {
         return Status::Error(ErrorCode::kInvalidArgument, "Tray icon not initialized");
@@ -245,6 +250,19 @@ void TrayController::ShowContextMenu() noexcept {
     ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kLiveSticky), lbl_sticky.c_str());
     ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kLivePip), lbl_pip.c_str());
     ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kInstantGif), lbl_gif.c_str());
+
+    if (active_pip_count_ > 0) {
+        ::AppendMenuW(menu.Get(), MF_SEPARATOR, 0, nullptr);
+        if (click_through_pip_count_ > 0) {
+            wchar_t restore_lbl[64]{};
+            std::swprintf(restore_lbl, 64, L"解除画中画鼠标穿透 (%u)", static_cast<unsigned>(click_through_pip_count_));
+            ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kRestorePipClickThrough), restore_lbl);
+        }
+        wchar_t close_all_lbl[64]{};
+        std::swprintf(close_all_lbl, 64, L"关闭所有画中画置顶 (%u)", static_cast<unsigned>(active_pip_count_));
+        ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kCloseAllPips), close_all_lbl);
+    }
+
     ::AppendMenuW(menu.Get(), MF_SEPARATOR, 0, nullptr);
     ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kReloadConfig), L"重新加载配置文件");
     ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kOpenConfigFolder), L"打开配置与日志目录");

@@ -82,11 +82,12 @@ add_library(
         src/app/json_config.cpp
         src/overlay/selector_layout.cpp
         src/overlay/selector_state.cpp
+        src/pip/pip_math.cpp
 )
 target_include_directories(livepin_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(livepin_core PUBLIC livepin_build_flags)
 
-# 2. Windows Platform Abstraction Library (RAII handles, Logger, PerMonitorV2 DPI, Snapshot, Z-Order Scanner)
+# 2. Windows Platform Abstraction Library (RAII handles, Logger, PerMonitorV2 DPI, Snapshot, Z-Order, DWM)
 add_library(
     livepin_platform
     STATIC
@@ -94,6 +95,7 @@ add_library(
         src/platform/win32_dpi.cpp
         src/platform/desktop_snapshot.cpp
         src/platform/window_enumerator.cpp
+        src/platform/dwm_thumbnail.cpp
 )
 target_include_directories(livepin_platform PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(
@@ -132,7 +134,27 @@ target_link_libraries(
         gdi32
 )
 
-# 4. Main Win32 System Tray Executable
+# 4. Feature 1: Live Picture-in-Picture (DWM Thumbnail + Screen Fallback) Library
+add_library(
+    livepin_pip
+    STATIC
+        src/pip/live_pip_window.cpp
+        src/pip/live_pip_interaction.cpp
+        src/pip/pip_session_manager.cpp
+)
+target_include_directories(livepin_pip PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(
+    livepin_pip
+    PUBLIC
+        livepin_platform
+        livepin_core
+        livepin_build_flags
+        dwmapi
+        user32
+        gdi32
+)
+
+# 5. Main Win32 System Tray Executable
 add_executable(
     LivePin
     WIN32
@@ -151,6 +173,7 @@ target_include_directories(
 target_link_libraries(
     LivePin
     PRIVATE
+        livepin_pip
         livepin_overlay
         livepin_platform
         livepin_core
@@ -161,7 +184,7 @@ target_link_libraries(
         user32
 )
 
-# 5. CTest Automated Unit & Integration Test Suite
+# 6. CTest Automated Unit & Integration Test Suite
 if(LIVEPIN_BUILD_TESTS)
     enable_testing()
 
@@ -176,6 +199,7 @@ if(LIVEPIN_BUILD_TESTS)
         target_link_libraries(
             ${target_name}
             PRIVATE
+                livepin_pip
                 livepin_overlay
                 livepin_platform
                 livepin_core
@@ -190,4 +214,6 @@ if(LIVEPIN_BUILD_TESTS)
     livepin_add_test(test_platform_raii tests/test_platform_raii.cpp)
     livepin_add_test(test_selector_model tests/test_selector_model.cpp)
     livepin_add_test(test_selector_overlay tests/test_selector_overlay.cpp)
+    livepin_add_test(test_pip_math tests/test_pip_math.cpp)
+    livepin_add_test(test_pip_lifecycle tests/test_pip_lifecycle.cpp)
 endif()
