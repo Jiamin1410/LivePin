@@ -1,0 +1,35 @@
+# Build directories
+build/
+build-*/
+out/
+bin/
+lib/
+cmake-build-*/
+
+# Compiled binaries & artifacts
+*.exe
+*.dll
+*.obj
+*.o
+*.a
+*.lib
+*.pdb
+*.ilk
+*.exp
+*.res
+
+# Third-party downloaded runtime binaries / ONNX models (fetched via setup script)
+third_party/onnxruntime/lib/
+assets/models/*.onnx
+
+# IDE & OS files
+.vs/
+.vscode/
+.idea/
+compile_commands.json
+.cache/
+Thumbs.db
+Desktop.ini
+*.user
+*.suo
+*.log
