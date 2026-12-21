@@ -1,0 +1,158 @@
+cmake_minimum_required(VERSION 3.20)
+
+project(
+    LivePin
+    VERSION 0.1.0
+    DESCRIPTION "High-Performance Native Dynamic Screen Productivity Utility for Windows"
+    LANGUAGES C CXX
+)
+
+option(LIVEPIN_BUILD_TESTS "Build CTest unit test suite" ON)
+option(LIVEPIN_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ON)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# Workaround for GNU windres failing when MinGW is installed in a path with spaces (e.g. "C:\Program Files\mingw64")
+if(MINGW AND CMAKE_C_COMPILER MATCHES " ")
+    execute_process(
+        COMMAND cmd /c for %I in ("${CMAKE_C_COMPILER}") do @echo %~sI
+        OUTPUT_VARIABLE LIVEPIN_SHORT_CC
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+    )
+    if(LIVEPIN_SHORT_CC)
+        file(TO_CMAKE_PATH "${LIVEPIN_SHORT_CC}" LIVEPIN_SHORT_CC_CMAKE)
+        set(CMAKE_RC_FLAGS "${CMAKE_RC_FLAGS} --use-temp-file --preprocessor=${LIVEPIN_SHORT_CC_CMAKE}")
+    endif()
+endif()
+
+add_library(livepin_build_flags INTERFACE)
+target_compile_definitions(
+    livepin_build_flags
+    INTERFACE
+        UNICODE
+        _UNICODE
+        WIN32_LEAN_AND_MEAN
+        NOMINMAX
+        WINVER=0x0A00
+        _WIN32_WINNT=0x0A00
+)
+
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(
+        livepin_build_flags
+        INTERFACE
+            -Wall
+            -Wextra
+            -Wpedantic
+            -finput-charset=UTF-8
+            -fexec-charset=UTF-8
+            $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>
+            $<$<CONFIG:Release>:-Os>
+            $<$<CONFIG:Release>:-ffunction-sections>
+            $<$<CONFIG:Release>:-fdata-sections>
+    )
+    if(LIVEPIN_WARNINGS_AS_ERRORS)
+        target_compile_options(livepin_build_flags INTERFACE -Werror)
+    endif()
+
+    target_link_options(
+        livepin_build_flags
+        INTERFACE
+            -static-libgcc
+            -static-libstdc++
+            $<$<CONFIG:Release>:-Wl,--gc-sections>
+            $<$<CONFIG:Release>:-s>
+    )
+endif()
+
+# 1. Pure Core Library (zero GUI/HWND dependency, 100% unit-testable)
+add_library(
+    livepin_core
+    STATIC
+        src/platform/status.cpp
+        src/platform/utf8.cpp
+        src/platform/dpi_geometry.cpp
+        src/platform/json_parser.cpp
+        src/app/json_config.cpp
+)
+target_include_directories(livepin_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(livepin_core PUBLIC livepin_build_flags)
+
+# 2. Windows Platform Abstraction Library (RAII handles, Structured Logger, PerMonitorV2 DPI HAL)
+add_library(
+    livepin_platform
+    STATIC
+        src/platform/logger.cpp
+        src/platform/win32_dpi.cpp
+)
+target_include_directories(livepin_platform PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(
+    livepin_platform
+    PUBLIC
+        livepin_core
+        livepin_build_flags
+        user32
+        gdi32
+)
+
+# 3. Main Win32 System Tray Executable
+add_executable(
+    LivePin
+    WIN32
+        src/app/hotkey_manager.cpp
+        src/app/tray_controller.cpp
+        src/app/application.cpp
+        src/app/main.cpp
+        assets/app.rc
+)
+target_include_directories(
+    LivePin
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/assets
+)
+target_link_libraries(
+    LivePin
+    PRIVATE
+        livepin_platform
+        livepin_core
+        livepin_build_flags
+        shell32
+        comctl32
+        gdi32
+        user32
+)
+
+# 4. CTest Automated Unit Test Suite
+if(LIVEPIN_BUILD_TESTS)
+    enable_testing()
+
+    function(livepin_add_test target_name source_file)
+        add_executable(${target_name} ${source_file})
+        target_include_directories(
+            ${target_name}
+            PRIVATE
+                ${CMAKE_CURRENT_SOURCE_DIR}/include
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests
+        )
+        target_link_libraries(
+            ${target_name}
+            PRIVATE
+                livepin_platform
+                livepin_core
+                livepin_build_flags
+        )
+        add_test(NAME ${target_name} COMMAND ${target_name})
+    endfunction()
+
+    livepin_add_test(test_utf8 tests/test_utf8.cpp)
+    livepin_add_test(test_dpi_geometry tests/test_dpi_geometry.cpp)
+    livepin_add_test(test_json_config tests/test_json_config.cpp)
+    livepin_add_test(test_platform_raii tests/test_platform_raii.cpp)
+endif()
