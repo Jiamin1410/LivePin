@@ -117,8 +117,10 @@ Status LivePipWindow::Create(
         std::max(1, init_bounds.width - kBorderThicknessPx * 2),
         std::max(1, init_bounds.height - kBorderThicknessPx * 2)};
 
+    // Start WITHOUT WS_EX_LAYERED; DWM mode stays pure non-layered at 100% opacity to avoid
+    // win32k layered surface reallocation flicker on wheel zoom; ScreenFallback enables ULW below.
     HWND hwnd = ::CreateWindowExW(
-        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
         kPipWindowClass,
         L"LivePin PiP",
         WS_POPUP,
@@ -148,6 +150,8 @@ Status LivePipWindow::Create(
     } else {
         mode_ = PipProjectionMode::kFixedScreenCapture;
         source_state_ = PipSourceState::kActive;
+        const LONG_PTR ex = ::GetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE);
+        ::SetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE, ex | WS_EX_LAYERED);
         ::SetWindowDisplayAffinity(hwnd_.Get(), WDA_EXCLUDEFROMCAPTURE);
         CaptureFallbackFrame();
         PresentFallbackAtomic(init_bounds);
@@ -195,21 +199,18 @@ bool LivePipWindow::InitializeDwmProjection() noexcept {
     return true;
 }
 
-void LivePipWindow::SyncDwmThumbnailProperties() noexcept {
+void LivePipWindow::SyncDwmThumbnailToClientSize(int32_t cw, int32_t ch) noexcept {
     if (!dwm_thumbnail_.IsValid() || !hwnd_.IsValid()) {
         return;
     }
 
-    RECT client_rc{};
-    ::GetClientRect(hwnd_.Get(), &client_rc);
-    const int32_t cw = std::max<int32_t>(1, client_rc.right - client_rc.left);
-    const int32_t ch = std::max<int32_t>(1, client_rc.bottom - client_rc.top);
-
+    const int32_t safe_w = std::max<int32_t>(1, cw);
+    const int32_t safe_h = std::max<int32_t>(1, ch);
     const PhysicalRect dst_rect{
         kBorderThicknessPx,
         kBorderThicknessPx,
-        std::max(1, cw - kBorderThicknessPx * 2),
-        std::max(1, ch - kBorderThicknessPx * 2)};
+        std::max(1, safe_w - kBorderThicknessPx * 2),
+        std::max(1, safe_h - kBorderThicknessPx * 2)};
 
     if (source_state_ != PipSourceState::kActive) {
         (void)dwm_thumbnail_.UpdateRegion(PhysicalRect{0, 0, 1, 1}, dst_rect, 0, false);
@@ -222,6 +223,57 @@ void LivePipWindow::SyncDwmThumbnailProperties() noexcept {
     }
     const PhysicalRect src_crop = ResolveDwmSourceRectFromNormalized(normalized_crop_, src_sz_res.value());
     (void)dwm_thumbnail_.UpdateRegion(src_crop, dst_rect, 255, true);
+}
+
+void LivePipWindow::SyncDwmThumbnailProperties() noexcept {
+    if (!dwm_thumbnail_.IsValid() || !hwnd_.IsValid()) {
+        return;
+    }
+    RECT client_rc{};
+    ::GetClientRect(hwnd_.Get(), &client_rc);
+    SyncDwmThumbnailToClientSize(
+        client_rc.right - client_rc.left,
+        client_rc.bottom - client_rc.top);
+}
+
+void LivePipWindow::ResizeDwmWindowSmooth(
+    const PhysicalRect& current_bounds,
+    const PhysicalRect& target_bounds) noexcept {
+    if (!hwnd_.IsValid() || target_bounds.IsEmpty()) {
+        return;
+    }
+
+    const bool growing =
+        target_bounds.width > current_bounds.width ||
+        target_bounds.height > current_bounds.height;
+
+    suppress_wm_size_sync_ = true;
+    if (growing) {
+        // Grow-First: expand DWM thumbnail destination BEFORE enlarging HWND so newly exposed
+        // edges are immediately filled by the live GPU thumbnail (never dark gray background!).
+        SyncDwmThumbnailToClientSize(target_bounds.width, target_bounds.height);
+        ::SetWindowPos(
+            hwnd_.Get(),
+            HWND_TOPMOST,
+            target_bounds.x,
+            target_bounds.y,
+            target_bounds.width,
+            target_bounds.height,
+            SWP_NOACTIVATE);
+    } else {
+        // Shrink-Second: shrink HWND BEFORE shrinking DWM thumbnail so clipped edges never flash!
+        ::SetWindowPos(
+            hwnd_.Get(),
+            HWND_TOPMOST,
+            target_bounds.x,
+            target_bounds.y,
+            target_bounds.width,
+            target_bounds.height,
+            SWP_NOACTIVATE);
+        SyncDwmThumbnailToClientSize(target_bounds.width, target_bounds.height);
+    }
+    suppress_wm_size_sync_ = false;
+    ::RedrawWindow(hwnd_.Get(), nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
 }
 
 void LivePipWindow::RefreshSourceWindowState() noexcept {
@@ -345,8 +397,21 @@ void LivePipWindow::ApplyWindowAlpha() noexcept {
     if (mode_ == PipProjectionMode::kFixedScreenCapture) {
         BLENDFUNCTION bf{AC_SRC_OVER, 0, alpha, 0};
         ::UpdateLayeredWindow(hwnd_.Get(), nullptr, nullptr, nullptr, nullptr, nullptr, 0, &bf, ULW_ALPHA);
-    } else {
+        return;
+    }
+
+    // In DWM mode: only enable WS_EX_LAYERED when semi-transparent (<100%) or click-through.
+    // At 100% opaque non-click-through, stay pure non-layered so zooming never reallocates a layered bitmap!
+    LONG_PTR ex = ::GetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE);
+    const bool need_layered = (opacity_percent_ < 100) || click_through_;
+    const bool has_layered = (ex & WS_EX_LAYERED) != 0;
+    if (need_layered) {
+        if (!has_layered) {
+            ::SetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE, ex | WS_EX_LAYERED);
+        }
         ::SetLayeredWindowAttributes(hwnd_.Get(), 0, alpha, LWA_ALPHA);
+    } else if (has_layered) {
+        ::SetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE, ex & ~static_cast<LONG_PTR>(WS_EX_LAYERED));
     }
 }
 
@@ -435,15 +500,7 @@ void LivePipWindow::ResetScaleAndOpacity() noexcept {
         PresentFallbackAtomic(target);
     } else {
         ApplyWindowAlpha();
-        ::SetWindowPos(
-            hwnd_.Get(),
-            HWND_TOPMOST,
-            target.x,
-            target.y,
-            target.width,
-            target.height,
-            SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOCOPYBITS);
-        ::RedrawWindow(hwnd_.Get(), nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+        ResizeDwmWindowSmooth(cur, target);
     }
 }
 

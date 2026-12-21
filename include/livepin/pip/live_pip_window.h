@@ -87,12 +87,15 @@ private:
 
     bool InitializeDwmProjection() noexcept;
     void SyncDwmThumbnailProperties() noexcept;
+    void SyncDwmThumbnailToClientSize(int32_t cw, int32_t ch) noexcept;
+    void ResizeDwmWindowSmooth(const PhysicalRect& current_bounds, const PhysicalRect& target_bounds) noexcept;
     void StartOrStopFallbackTimer() noexcept;
     // Returns true if captured screen region pixels changed since last frame.
     bool CaptureFallbackFrame() noexcept;
 
     void PaintWindow(HDC hdc) noexcept;
     void PaintContentToDc(HDC target_dc, int cw, int ch) noexcept;
+    void PaintBorderStripsOnly(HDC hdc, int cw, int ch) const noexcept;
     void PresentFallbackAtomic(const PhysicalRect& target_bounds) noexcept;
     void ResetLayeredWindowMode() noexcept;
     void ShowContextMenu(POINT screen_pt) noexcept;
@@ -116,6 +119,7 @@ private:
     int32_t snap_threshold_px_ = 12;
     bool click_through_ = false;
     bool timer_armed_ = false;
+    bool suppress_wm_size_sync_ = false;
 
     // Drag state
     bool dragging_ = false;

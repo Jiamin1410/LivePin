@@ -53,7 +53,16 @@ void LivePipWindow::PresentFallbackAtomic(const PhysicalRect& target_bounds) noe
         paint_back_dc_.Reset(::CreateCompatibleDC(screen_dc.Get()));
     }
     if (!paint_back_bmp_.IsValid() || paint_back_size_.width != cw || paint_back_size_.height != ch) {
-        paint_back_bmp_.Reset(::CreateCompatibleBitmap(screen_dc.Get(), cw, ch));
+        // Use a top-down 32-bit DIBSection directly so UpdateLayeredWindow avoids kernel DDB conversion.
+        BITMAPINFO bmi{};
+        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth = cw;
+        bmi.bmiHeader.biHeight = -ch;
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+        void* unused_bits = nullptr;
+        paint_back_bmp_.Reset(::CreateDIBSection(screen_dc.Get(), &bmi, DIB_RGB_COLORS, &unused_bits, nullptr, 0));
         paint_back_size_ = PhysicalSize{cw, ch};
     }
     if (!paint_back_dc_.IsValid() || !paint_back_bmp_.IsValid()) {
@@ -80,6 +89,25 @@ void LivePipWindow::PresentFallbackAtomic(const PhysicalRect& target_bounds) noe
     ::SelectObject(paint_back_dc_.Get(), old_bmp);
 }
 
+void LivePipWindow::PaintBorderStripsOnly(HDC hdc, int cw, int ch) const noexcept {
+    // Draw ONLY the 2px perimeter border without ever wiping the interior behind the active
+    // GPU DWM Thumbnail, preventing any dark background flash during rapid wheel zoom.
+    COLORREF border_rgb = RGB(20, 184, 166);
+    if (source_state_ == PipSourceState::kSourceMinimized) {
+        border_rgb = RGB(245, 158, 11);
+    } else if (source_state_ == PipSourceState::kSourceClosed) {
+        border_rgb = RGB(100, 116, 139);
+    }
+
+    UniqueBrush outer_hairline(::CreateSolidBrush(RGB(15, 23, 42)));
+    RECT outer_rc{0, 0, cw, ch};
+    ::FrameRect(hdc, &outer_rc, outer_hairline.Get());
+
+    UniqueBrush border_brush(::CreateSolidBrush(border_rgb));
+    RECT accent_rc{1, 1, std::max(1, cw - 1), std::max(1, ch - 1)};
+    ::FrameRect(hdc, &accent_rc, border_brush.Get());
+}
+
 void LivePipWindow::PaintWindow(HDC hdc) noexcept {
     if (mode_ == PipProjectionMode::kFixedScreenCapture) {
         // ScreenFallback mode presents atomically via UpdateLayeredWindow (zero WM_PAINT flicker).
@@ -93,8 +121,12 @@ void LivePipWindow::PaintWindow(HDC hdc) noexcept {
         return;
     }
 
-    // Offscreen double-buffer: compose entire frame in memory DC, then atomically BitBlt once
-    // to eliminate all single-buffer FillRect/StretchBlt flicker at 30fps!
+    if (source_state_ == PipSourceState::kActive && dwm_thumbnail_.IsValid()) {
+        PaintBorderStripsOnly(hdc, cw, ch);
+        return;
+    }
+
+    // Minimized / closed status banner: render via offscreen double-buffer
     if (!paint_back_dc_.IsValid()) {
         paint_back_dc_.Reset(::CreateCompatibleDC(hdc));
     }
@@ -292,7 +324,9 @@ LRESULT LivePipWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
         }
 
         case WM_SIZE:
-            SyncDwmThumbnailProperties();
+            if (!suppress_wm_size_sync_) {
+                SyncDwmThumbnailProperties();
+            }
             return 0;
 
         case WM_TIMER:
@@ -364,15 +398,7 @@ LRESULT LivePipWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
                     // Single atomic syscall updates pos + size + opacity + stretched image (0 blank frames!)
                     PresentFallbackAtomic(zoomed);
                 } else {
-                    ::SetWindowPos(
-                        hwnd,
-                        HWND_TOPMOST,
-                        zoomed.x,
-                        zoomed.y,
-                        zoomed.width,
-                        zoomed.height,
-                        SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOCOPYBITS);
-                    ::RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+                    ResizeDwmWindowSmooth(cur, zoomed);
                 }
             }
             return 0;
