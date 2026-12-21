@@ -38,7 +38,53 @@ PhysicalRect QueryFullWindowRect(HWND hwnd) noexcept {
 
 }  // namespace
 
+void LivePipWindow::PresentFallbackAtomic(const PhysicalRect& target_bounds) noexcept {
+    if (!hwnd_.IsValid() || target_bounds.IsEmpty()) {
+        return;
+    }
+    ScopedWindowDc screen_dc(nullptr);
+    if (!screen_dc.IsValid()) {
+        return;
+    }
+
+    const int32_t cw = target_bounds.width;
+    const int32_t ch = target_bounds.height;
+    if (!paint_back_dc_.IsValid()) {
+        paint_back_dc_.Reset(::CreateCompatibleDC(screen_dc.Get()));
+    }
+    if (!paint_back_bmp_.IsValid() || paint_back_size_.width != cw || paint_back_size_.height != ch) {
+        paint_back_bmp_.Reset(::CreateCompatibleBitmap(screen_dc.Get(), cw, ch));
+        paint_back_size_ = PhysicalSize{cw, ch};
+    }
+    if (!paint_back_dc_.IsValid() || !paint_back_bmp_.IsValid()) {
+        return;
+    }
+
+    HGDIOBJ old_bmp = ::SelectObject(paint_back_dc_.Get(), paint_back_bmp_.Get());
+    PaintContentToDc(paint_back_dc_.Get(), cw, ch);
+
+    POINT pt_dst{target_bounds.x, target_bounds.y};
+    SIZE sz_dst{cw, ch};
+    POINT pt_src{0, 0};
+    BLENDFUNCTION bf{AC_SRC_OVER, 0, OpacityPercentToAlphaByte(opacity_percent_), 0};
+    ::UpdateLayeredWindow(
+        hwnd_.Get(),
+        screen_dc.Get(),
+        &pt_dst,
+        &sz_dst,
+        paint_back_dc_.Get(),
+        &pt_src,
+        0,
+        &bf,
+        ULW_ALPHA);
+    ::SelectObject(paint_back_dc_.Get(), old_bmp);
+}
+
 void LivePipWindow::PaintWindow(HDC hdc) noexcept {
+    if (mode_ == PipProjectionMode::kFixedScreenCapture) {
+        // ScreenFallback mode presents atomically via UpdateLayeredWindow (zero WM_PAINT flicker).
+        return;
+    }
     RECT rc{};
     ::GetClientRect(hwnd_.Get(), &rc);
     const int cw = rc.right - rc.left;
@@ -252,7 +298,7 @@ LRESULT LivePipWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
         case WM_TIMER:
             if (wparam == kFallbackCaptureTimerId && mode_ == PipProjectionMode::kFixedScreenCapture) {
                 if (CaptureFallbackFrame()) {
-                    ::InvalidateRect(hwnd, nullptr, FALSE);
+                    PresentFallbackAtomic(QueryFullWindowRect(hwnd));
                 }
                 return 0;
             }
@@ -314,17 +360,20 @@ LRESULT LivePipWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
                     notches,
                     CurrentMonitorWorkArea(),
                     &scale_);
-                // Resize with SWP_NOREDRAW | SWP_NOCOPYBITS (WM_SIZE synchronously updates DWM
-                // thumbnail destination), then present offscreen double-buffer in one atomic pass.
-                ::SetWindowPos(
-                    hwnd,
-                    HWND_TOPMOST,
-                    zoomed.x,
-                    zoomed.y,
-                    zoomed.width,
-                    zoomed.height,
-                    SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOCOPYBITS);
-                ::RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+                if (mode_ == PipProjectionMode::kFixedScreenCapture) {
+                    // Single atomic syscall updates pos + size + opacity + stretched image (0 blank frames!)
+                    PresentFallbackAtomic(zoomed);
+                } else {
+                    ::SetWindowPos(
+                        hwnd,
+                        HWND_TOPMOST,
+                        zoomed.x,
+                        zoomed.y,
+                        zoomed.width,
+                        zoomed.height,
+                        SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOCOPYBITS);
+                    ::RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+                }
             }
             return 0;
         }

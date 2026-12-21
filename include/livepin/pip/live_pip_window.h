@@ -93,6 +93,8 @@ private:
 
     void PaintWindow(HDC hdc) noexcept;
     void PaintContentToDc(HDC target_dc, int cw, int ch) noexcept;
+    void PresentFallbackAtomic(const PhysicalRect& target_bounds) noexcept;
+    void ResetLayeredWindowMode() noexcept;
     void ShowContextMenu(POINT screen_pt) noexcept;
     void ApplyWindowAlpha() noexcept;
     PhysicalRect CurrentMonitorWorkArea() const noexcept;

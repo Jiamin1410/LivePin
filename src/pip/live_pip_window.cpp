@@ -139,20 +139,21 @@ Status LivePipWindow::Create(
 
     const BOOL disable_trans = TRUE;
     ::DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &disable_trans, sizeof(disable_trans));
-    ApplyWindowAlpha();
 
     if (source_hwnd_ != nullptr && InitializeDwmProjection()) {
         mode_ = PipProjectionMode::kDwmWindowThumbnail;
+        ApplyWindowAlpha();
+        ::ShowWindow(hwnd_.Get(), SW_SHOWNOACTIVATE);
+        ::InvalidateRect(hwnd_.Get(), nullptr, FALSE);
     } else {
         mode_ = PipProjectionMode::kFixedScreenCapture;
         source_state_ = PipSourceState::kActive;
         ::SetWindowDisplayAffinity(hwnd_.Get(), WDA_EXCLUDEFROMCAPTURE);
         CaptureFallbackFrame();
+        PresentFallbackAtomic(init_bounds);
+        ::ShowWindow(hwnd_.Get(), SW_SHOWNOACTIVATE);
         StartOrStopFallbackTimer();
     }
-
-    ::ShowWindow(hwnd_.Get(), SW_SHOWNOACTIVATE);
-    ::InvalidateRect(hwnd_.Get(), nullptr, FALSE);
     return Status::Ok();
 }
 
@@ -325,12 +326,28 @@ bool LivePipWindow::CaptureFallbackFrame() noexcept {
     return true;
 }
 
+void LivePipWindow::ResetLayeredWindowMode() noexcept {
+    if (!hwnd_.IsValid()) {
+        return;
+    }
+    // Windows requires toggling WS_EX_LAYERED off and back on when transitioning an HWND
+    // between SetLayeredWindowAttributes (DWM mode) and UpdateLayeredWindow (ScreenFallback mode).
+    const LONG_PTR ex = ::GetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE);
+    ::SetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE, ex & ~static_cast<LONG_PTR>(WS_EX_LAYERED));
+    ::SetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE, ex | static_cast<LONG_PTR>(WS_EX_LAYERED));
+}
+
 void LivePipWindow::ApplyWindowAlpha() noexcept {
     if (!hwnd_.IsValid()) {
         return;
     }
     const uint8_t alpha = OpacityPercentToAlphaByte(opacity_percent_);
-    ::SetLayeredWindowAttributes(hwnd_.Get(), 0, alpha, LWA_ALPHA);
+    if (mode_ == PipProjectionMode::kFixedScreenCapture) {
+        BLENDFUNCTION bf{AC_SRC_OVER, 0, alpha, 0};
+        ::UpdateLayeredWindow(hwnd_.Get(), nullptr, nullptr, nullptr, nullptr, nullptr, 0, &bf, ULW_ALPHA);
+    } else {
+        ::SetLayeredWindowAttributes(hwnd_.Get(), 0, alpha, LWA_ALPHA);
+    }
 }
 
 void LivePipWindow::SetClickThrough(bool enabled) noexcept {
@@ -368,7 +385,14 @@ void LivePipWindow::SwitchProjectionMode(PipProjectionMode new_mode) noexcept {
         return;
     }
     if (new_mode == PipProjectionMode::kDwmWindowThumbnail) {
-        if (source_hwnd_ == nullptr || !::IsWindow(source_hwnd_) || !InitializeDwmProjection()) {
+        if (source_hwnd_ == nullptr || !::IsWindow(source_hwnd_)) {
+            return;
+        }
+        ResetLayeredWindowMode();
+        if (!InitializeDwmProjection()) {
+            // Restore ULW mode cleanly if DWM registration failed
+            ResetLayeredWindowMode();
+            PresentFallbackAtomic(QueryWindowScreenRect(hwnd_.Get()));
             return;
         }
         mode_ = PipProjectionMode::kDwmWindowThumbnail;
@@ -378,15 +402,18 @@ void LivePipWindow::SwitchProjectionMode(PipProjectionMode new_mode) noexcept {
         fallback_pixels_ = nullptr;
         prev_fallback_pixels_.clear();
         ::SetWindowDisplayAffinity(hwnd_.Get(), WDA_NONE);
+        ApplyWindowAlpha();
+        ::InvalidateRect(hwnd_.Get(), nullptr, FALSE);
     } else {
         dwm_thumbnail_.Reset();
         mode_ = PipProjectionMode::kFixedScreenCapture;
         source_state_ = PipSourceState::kActive;
+        ResetLayeredWindowMode();
         ::SetWindowDisplayAffinity(hwnd_.Get(), WDA_EXCLUDEFROMCAPTURE);
         CaptureFallbackFrame();
+        PresentFallbackAtomic(QueryWindowScreenRect(hwnd_.Get()));
         StartOrStopFallbackTimer();
     }
-    ::InvalidateRect(hwnd_.Get(), nullptr, FALSE);
 }
 
 void LivePipWindow::ResetScaleAndOpacity() noexcept {
@@ -394,7 +421,6 @@ void LivePipWindow::ResetScaleAndOpacity() noexcept {
         return;
     }
     opacity_percent_ = 100;
-    ApplyWindowAlpha();
 
     const PhysicalRect cur = QueryWindowScreenRect(hwnd_.Get());
     const PhysicalSize full_base{
@@ -404,15 +430,21 @@ void LivePipWindow::ResetScaleAndOpacity() noexcept {
     const PhysicalRect target = ClampRectToBounds(
         PhysicalRect{cur.x, cur.y, full_base.width, full_base.height},
         CurrentMonitorWorkArea());
-    ::SetWindowPos(
-        hwnd_.Get(),
-        HWND_TOPMOST,
-        target.x,
-        target.y,
-        target.width,
-        target.height,
-        SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOCOPYBITS);
-    ::RedrawWindow(hwnd_.Get(), nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+
+    if (mode_ == PipProjectionMode::kFixedScreenCapture) {
+        PresentFallbackAtomic(target);
+    } else {
+        ApplyWindowAlpha();
+        ::SetWindowPos(
+            hwnd_.Get(),
+            HWND_TOPMOST,
+            target.x,
+            target.y,
+            target.width,
+            target.height,
+            SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOCOPYBITS);
+        ::RedrawWindow(hwnd_.Get(), nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+    }
 }
 
 void LivePipWindow::WakeSourceWindow() const noexcept {
