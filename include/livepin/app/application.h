@@ -17,6 +17,7 @@
 #include "livepin/core/json_config.h"
 #include "livepin/core/status.h"
 #include "livepin/overlay/region_selector_overlay.h"
+#include "livepin/pip/pip_session_manager.h"
 #include "livepin/platform/raii_handles.h"
 
 namespace livepin {
@@ -74,6 +75,7 @@ private:
     HotkeyManager hotkey_manager_;
     TrayController tray_controller_;
     RegionSelectorOverlay selector_overlay_;
+    PipSessionManager pip_manager_;
     bool initialized_ = false;
 };
 

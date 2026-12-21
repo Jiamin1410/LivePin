@@ -213,6 +213,17 @@ Status Application::Initialize(HINSTANCE hinstance, const AppLaunchOptions& opti
         OnSelectionCompleted(outcome);
     });
 
+    if (Status pip_st = pip_manager_.Initialize(hinstance_, host_hwnd_.Get()); !pip_st.ok()) {
+        selector_overlay_.Shutdown();
+        host_hwnd_.Reset();
+        return pip_st;
+    }
+    pip_manager_.SetStateChangedCallback([this]() {
+        tray_controller_.UpdatePipSessionCounts(
+            pip_manager_.ActiveSessionCount(),
+            pip_manager_.ClickThroughSessionCount());
+    });
+
     hotkey_manager_.AttachWindow(host_hwnd_.Get());
     hotkey_manager_.SetCallback([this](HotkeyAction action) { OnHotkeyTriggered(action); });
     hotkey_manager_.ApplyConfig(config_.hotkeys);
@@ -287,6 +298,7 @@ void Application::Shutdown() noexcept {
     }
     LIVEPIN_LOG_INFO("App", "Shutting down LivePin cleanly");
 
+    pip_manager_.Shutdown();
     selector_overlay_.Shutdown();
     tray_controller_.Shutdown();
     hotkey_manager_.UnregisterAll();
@@ -322,6 +334,9 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
     if (tray_controller_.HandleWindowMessage(msg, wparam, lparam)) {
         return 0;
     }
+    if (pip_manager_.HandleHostMessage(msg, wparam, lparam)) {
+        return 0;
+    }
 
     switch (msg) {
         case WM_HOTKEY:
@@ -340,6 +355,7 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
             break;
 
         case WM_CLOSE:
+            pip_manager_.CloseAllSessions();
             tray_controller_.Shutdown();
             hotkey_manager_.UnregisterAll();
             ::DestroyWindow(hwnd);
@@ -425,6 +441,16 @@ void Application::OnSelectionCompleted(const SelectionOutcome& outcome) {
         static_cast<int>(outcome.window_relative_rect.width),
         static_cast<int>(outcome.window_relative_rect.height));
 
+    if (outcome.action == SelectorAction::kConfirmLivePip) {
+        auto pip_res = pip_manager_.CreateSession(outcome, config_.pip);
+        if (!pip_res.ok()) {
+            tray_controller_.ShowBalloonNotification(
+                L"画中画创建失败",
+                Utf8ToWideLossy(pip_res.status().message));
+        }
+        return;
+    }
+
     wchar_t summary[160]{};
     std::swprintf(
         summary,
@@ -451,6 +477,12 @@ void Application::OnTrayCommand(TrayCommand cmd) {
             break;
         case TrayCommand::kInstantGif:
             OnHotkeyTriggered(HotkeyAction::kInstantGif);
+            break;
+        case TrayCommand::kRestorePipClickThrough:
+            pip_manager_.DisableAllClickThrough();
+            break;
+        case TrayCommand::kCloseAllPips:
+            pip_manager_.CloseAllSessions();
             break;
         case TrayCommand::kReloadConfig:
             ReloadConfiguration();

@@ -23,6 +23,20 @@ void TestLiveDesktopSnapshotAndWindowEnumerator() {
     LP_EXPECT_TRUE(snapshot.IsValid());
     LP_EXPECT_TRUE(snapshot.PitchBytes() >= static_cast<uint32_t>(virtual_bounds.width) * 4u);
 
+    // Regression Gate: Captured desktop snapshot MUST contain real non-black desktop pixels!
+    int non_black_samples = 0;
+    for (int gy = 0; gy < 8; ++gy) {
+        for (int gx = 0; gx < 8; ++gx) {
+            const int32_t sx = virtual_bounds.x + ((gx * 2 + 1) * virtual_bounds.width) / 16;
+            const int32_t sy = virtual_bounds.y + ((gy * 2 + 1) * virtual_bounds.height) / 16;
+            const livepin::RgbColor px = snapshot.SamplePixel({sx, sy});
+            if ((px.r | px.g | px.b) != 0) {
+                ++non_black_samples;
+            }
+        }
+    }
+    LP_EXPECT_TRUE(non_black_samples > 0);
+
     // Out-of-bounds clamping safety check
     (void)snapshot.SamplePixel({-99999, -99999});
     (void)snapshot.SamplePixel({999999, 999999});
