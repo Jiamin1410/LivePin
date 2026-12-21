@@ -40,7 +40,10 @@ LivePipWindow::~LivePipWindow() noexcept {
 Status LivePipWindow::EnsureWindowClassRegistered(HINSTANCE hinstance) noexcept {
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
-    wc.style = CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS | CS_DROPSHADOW;
+    // Omit CS_DROPSHADOW (its OS-owned SysShadow HWND ignores WDA_EXCLUDEFROMCAPTURE and
+    // ghosts into fixed-screen captures when dragging) and omit CS_HREDRAW/CS_VREDRAW
+    // to prevent GDI full-surface wipe flicker during mouse-wheel zooming.
+    wc.style = CS_DBLCLKS;
     wc.lpfnWndProc = &LivePipWindow::WndProc;
     wc.hInstance = hinstance;
     wc.hCursor = ::LoadCursorW(nullptr, IDC_SIZEALL);
@@ -408,9 +411,8 @@ void LivePipWindow::ResetScaleAndOpacity() noexcept {
         target.y,
         target.width,
         target.height,
-        SWP_NOACTIVATE);
-    SyncDwmThumbnailProperties();
-    ::InvalidateRect(hwnd_.Get(), nullptr, FALSE);
+        SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOCOPYBITS);
+    ::RedrawWindow(hwnd_.Get(), nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
 }
 
 void LivePipWindow::WakeSourceWindow() const noexcept {

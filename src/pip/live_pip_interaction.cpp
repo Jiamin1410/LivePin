@@ -131,11 +131,15 @@ void LivePipWindow::PaintContentToDc(HDC target_dc, int cw, int ch) noexcept {
         }
     }
 
+    // Crisp 2-layer high-contrast frame (outer dark hairline + inner bright accent) so the card
+    // stands out sharply without relying on OS SysShadow (which leaks into fixed-screen captures).
+    UniqueBrush outer_hairline(::CreateSolidBrush(RGB(15, 23, 42)));
+    RECT outer_rc{0, 0, cw, ch};
+    ::FrameRect(target_dc, &outer_rc, outer_hairline.Get());
+
     UniqueBrush border_brush(::CreateSolidBrush(border_rgb));
-    for (int i = 0; i < kBorderThicknessPx; ++i) {
-        RECT frame_rc{i, i, cw - i, ch - i};
-        ::FrameRect(target_dc, &frame_rc, border_brush.Get());
-    }
+    RECT accent_rc{1, 1, std::max(1, cw - 1), std::max(1, ch - 1)};
+    ::FrameRect(target_dc, &accent_rc, border_brush.Get());
 }
 
 void LivePipWindow::ShowContextMenu(POINT screen_pt) noexcept {
@@ -310,6 +314,8 @@ LRESULT LivePipWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
                     notches,
                     CurrentMonitorWorkArea(),
                     &scale_);
+                // Resize with SWP_NOREDRAW | SWP_NOCOPYBITS (WM_SIZE synchronously updates DWM
+                // thumbnail destination), then present offscreen double-buffer in one atomic pass.
                 ::SetWindowPos(
                     hwnd,
                     HWND_TOPMOST,
@@ -317,9 +323,8 @@ LRESULT LivePipWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
                     zoomed.y,
                     zoomed.width,
                     zoomed.height,
-                    SWP_NOACTIVATE);
-                SyncDwmThumbnailProperties();
-                ::InvalidateRect(hwnd, nullptr, FALSE);
+                    SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOCOPYBITS);
+                ::RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
             }
             return 0;
         }
