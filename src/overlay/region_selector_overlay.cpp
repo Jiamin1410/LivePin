@@ -200,10 +200,8 @@ Status RegionSelectorOverlay::Activate(SelectorEntryIntent intent, double* out_f
         return rt_st;
     }
 
-    // 7. Present first Direct2D frame into swapchain and show topmost window in a single pass
+    // 7. Make topmost window visible BEFORE Direct2D EndDraw so DWM never drops an occluded swapchain present
     session_active_ = true;
-    RenderFrame();
-
     ::SetWindowPos(
         overlay_hwnd_.Get(),
         HWND_TOPMOST,
@@ -211,7 +209,8 @@ Status RegionSelectorOverlay::Activate(SelectorEntryIntent intent, double* out_f
         virtual_bounds_.y,
         virtual_bounds_.width,
         virtual_bounds_.height,
-        SWP_SHOWWINDOW | SWP_NOREDRAW);
+        SWP_SHOWWINDOW | SWP_NOACTIVATE);
+    RenderFrame();
     ::ValidateRect(overlay_hwnd_.Get(), nullptr);
 
     LARGE_INTEGER qpc_end{};

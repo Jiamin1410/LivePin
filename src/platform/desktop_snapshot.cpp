@@ -5,6 +5,34 @@
 #include "livepin/platform/logger.h"
 
 namespace livepin {
+namespace {
+
+// Fast O(1) 64-point grid check to reject uninitialized all-black DXGI surfaces
+// (e.g. cursor-only metadata frames with LastPresentTime==0 or cross-GPU Optimus black surfaces).
+bool HasNonBlackDesktopContent(
+    const uint8_t* pixels,
+    int32_t width,
+    int32_t height,
+    uint32_t pitch_bytes) noexcept {
+    if (pixels == nullptr || width <= 0 || height <= 0 || pitch_bytes == 0) {
+        return false;
+    }
+    constexpr int kGridSteps = 8;
+    for (int gy = 0; gy < kGridSteps; ++gy) {
+        const int32_t y = ((gy * 2 + 1) * height) / (kGridSteps * 2);
+        const uint8_t* row = pixels + static_cast<size_t>(y) * pitch_bytes;
+        for (int gx = 0; gx < kGridSteps; ++gx) {
+            const int32_t x = ((gx * 2 + 1) * width) / (kGridSteps * 2);
+            const uint8_t* bgra = row + static_cast<size_t>(x) * 4u;
+            if ((bgra[0] | bgra[1] | bgra[2]) != 0) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+}  // namespace
 
 bool DesktopSnapshot::EnsureDxgiInitialized(int32_t width, int32_t height) noexcept {
     if (dxgi_permanently_unsupported_ || width <= 0 || height <= 0) {
@@ -129,32 +157,47 @@ bool DesktopSnapshot::TryCaptureViaDxgi(const PhysicalRect& bounds) noexcept {
         staging_mapped_ = false;
     }
 
-    // If we don't have an initial frame yet, allow up to 32 ms wait; otherwise 0 ms non-blocking poll
-    // (if desktop hasn't changed since last frame, DXGI_ERROR_WAIT_TIMEOUT reuses current staging_tex_ in 0 ms!).
-    const UINT timeout_ms = has_cached_dxgi_frame_ ? 0u : 32u;
-    IDXGIResource* raw_res = nullptr;
-    DXGI_OUTDUPL_FRAME_INFO frame_info{};
-    const HRESULT hr = output_dupl_->AcquireNextFrame(timeout_ms, &frame_info, &raw_res);
+    // Poll DXGI for a real desktop image frame (ignoring cursor-only frames where LastPresentTime == 0).
+    bool got_fresh_image = false;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        const UINT timeout_ms = (has_cached_dxgi_frame_ || attempt > 0) ? 0u : 12u;
+        IDXGIResource* raw_res = nullptr;
+        DXGI_OUTDUPL_FRAME_INFO frame_info{};
+        const HRESULT hr = output_dupl_->AcquireNextFrame(timeout_ms, &frame_info, &raw_res);
 
-    if (SUCCEEDED(hr) && raw_res != nullptr) {
-        ComPtr<IDXGIResource> res;
-        res.Attach(raw_res);
-        ComPtr<ID3D11Texture2D> gpu_frame;
-        const HRESULT qi_hr = res->QueryInterface(
-            __uuidof(ID3D11Texture2D),
-            reinterpret_cast<void**>(gpu_frame.ReleaseAndGetAddressOf()));
-        if (SUCCEEDED(qi_hr) && gpu_frame) {
-            d3d_context_->CopyResource(staging_tex_.Get(), gpu_frame.Get());
-            has_cached_dxgi_frame_ = true;
+        if (SUCCEEDED(hr)) {
+            ComPtr<IDXGIResource> res;
+            res.Attach(raw_res);
+            // MSDN: LastPresentTime == 0 means only mouse pointer metadata changed; desktop texture is invalid!
+            if (frame_info.LastPresentTime.QuadPart != 0 && res) {
+                ComPtr<ID3D11Texture2D> gpu_frame;
+                const HRESULT qi_hr = res->QueryInterface(
+                    __uuidof(ID3D11Texture2D),
+                    reinterpret_cast<void**>(gpu_frame.ReleaseAndGetAddressOf()));
+                if (SUCCEEDED(qi_hr) && gpu_frame) {
+                    d3d_context_->CopyResource(staging_tex_.Get(), gpu_frame.Get());
+                    has_cached_dxgi_frame_ = true;
+                    got_fresh_image = true;
+                }
+            }
+            output_dupl_->ReleaseFrame();
+            if (got_fresh_image) {
+                break;
+            }
+            continue;
         }
-        output_dupl_->ReleaseFrame();
-    } else if (hr == DXGI_ERROR_WAIT_TIMEOUT) {
-        if (!has_cached_dxgi_frame_) {
-            return false;
+
+        if (hr == DXGI_ERROR_WAIT_TIMEOUT) {
+            break;
         }
-    } else {
-        // Access lost (e.g. display mode switch / UAC prompt): reset duplicator & use GDI fallback this frame
+
+        // Access lost (display switch / UAC): reset duplicator & use GDI fallback
         ResetDxgiDuplicator();
+        return false;
+    }
+
+    if (!has_cached_dxgi_frame_) {
+        // Static idle desktop before first DXGI present: fall back cleanly to GDI BitBlt(SRCCOPY)
         return false;
     }
 
@@ -164,10 +207,18 @@ bool DesktopSnapshot::TryCaptureViaDxgi(const PhysicalRect& bounds) noexcept {
         return false;
     }
 
+    const auto* mapped_bytes = static_cast<const uint8_t*>(mapped.pData);
+    const uint32_t mapped_pitch = static_cast<uint32_t>(mapped.RowPitch);
+    if (!HasNonBlackDesktopContent(mapped_bytes, bounds.width, bounds.height, mapped_pitch)) {
+        d3d_context_->Unmap(staging_tex_.Get(), 0);
+        has_cached_dxgi_frame_ = false;
+        return false;
+    }
+
     staging_mapped_ = true;
     virtual_bounds_ = bounds;
-    pixels_ = static_cast<const uint8_t*>(mapped.pData);
-    pitch_bytes_ = static_cast<uint32_t>(mapped.RowPitch);
+    pixels_ = mapped_bytes;
+    pitch_bytes_ = mapped_pitch;
     return true;
 }
 
