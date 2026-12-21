@@ -1,0 +1,77 @@
+#ifndef LIVEPIN_APP_APPLICATION_H_
+#define LIVEPIN_APP_APPLICATION_H_
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include <cstdint>
+#include <string>
+
+#include "livepin/app/hotkey_manager.h"
+#include "livepin/app/tray_controller.h"
+#include "livepin/core/json_config.h"
+#include "livepin/core/status.h"
+#include "livepin/platform/raii_handles.h"
+
+namespace livepin {
+
+struct AppLaunchOptions {
+    // Optional automated verification timer: if > 0, exits cleanly after N ms.
+    // Normal production run has smoke_test_exit_ms == 0 (zero timers, 0.0% idle CPU).
+    uint32_t smoke_test_exit_ms = 0;
+    bool allow_multi_instance = false;
+    std::string custom_config_path;
+};
+
+class Application {
+public:
+    Application() = default;
+    ~Application() noexcept;
+
+    Application(const Application&) = delete;
+    Application& operator=(const Application&) = delete;
+
+    Status Initialize(HINSTANCE hinstance, const AppLaunchOptions& options);
+    int RunMessageLoop() noexcept;
+    void Shutdown() noexcept;
+
+    const AppConfig& Config() const noexcept { return config_; }
+    const std::string& ConfigFilePath() const noexcept { return config_path_; }
+
+private:
+    static LRESULT CALLBACK HostWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) noexcept;
+    LRESULT HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) noexcept;
+
+    Status EnsureSingleInstance() noexcept;
+    Status ResolvePathsAndLoadConfig(const std::string& custom_config_path);
+    Status CreateHostWindow() noexcept;
+
+    void OnHotkeyTriggered(HotkeyAction action);
+    void OnTrayCommand(TrayCommand cmd);
+    void ReloadConfiguration();
+    void OpenConfigurationFolder() const noexcept;
+
+    HINSTANCE hinstance_ = nullptr;
+    AppLaunchOptions options_;
+    UniqueKernelHandle instance_mutex_;
+    ATOM window_class_atom_ = 0;
+    UniqueHwnd host_hwnd_;
+
+    std::string app_data_dir_;
+    std::string config_path_;
+    std::string log_path_;
+    AppConfig config_ = AppConfig::WithDefaults();
+
+    HotkeyManager hotkey_manager_;
+    TrayController tray_controller_;
+    bool initialized_ = false;
+};
+
+}  // namespace livepin
+
+#endif  // LIVEPIN_APP_APPLICATION_H_

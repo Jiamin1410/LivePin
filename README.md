@@ -47,7 +47,20 @@
 - [03 - 系统架构与模块设计说明书 (Architecture)](docs/03-ARCHITECTURE.md)
 - [04 - 企业级研发流程与工程规范 (Engineering Standards)](docs/04-ENGINEERING-STANDARDS.md)
 - [05 - 里程碑路线图与交付标准 (Roadmap)](docs/05-ROADMAP.md)
+- [06 - M0 技术设计说明：工程底座与工具链适配 (M0 Technical Design)](docs/06-M0-TECHNICAL-DESIGN.md)
 - [Agent 协作与工程上下文规范](AGENTS.md)
+
+---
+
+## 快速构建与自动化测试
+
+```powershell
+# 一键编译 Debug + Release 双配置（启用 -Wall -Wextra -Wpedantic -Werror）并运行全部 CTest 单测
+powershell -ExecutionPolicy Bypass -File .\tools\build.ps1 -Config All
+
+# 单独运行 CTest 单元测试门禁
+powershell -ExecutionPolicy Bypass -File .\tools\test.ps1 -Config Release
+```
 
 ---
 

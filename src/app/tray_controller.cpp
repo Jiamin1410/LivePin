@@ -1,0 +1,304 @@
+#include "livepin/app/tray_controller.h"
+
+#include <shellapi.h>
+
+#include <algorithm>
+#include <cstring>
+#include <cwchar>
+
+#include "resource.h"
+#include "livepin/core/utf8.h"
+#include "livepin/platform/logger.h"
+
+namespace livepin {
+namespace {
+
+constexpr UINT kTrayIconId = 1;
+
+void CopyWideTruncated(wchar_t* dst, size_t dst_count, std::wstring_view src) noexcept {
+    if (dst == nullptr || dst_count == 0) {
+        return;
+    }
+    const size_t n = std::min(dst_count - 1, src.size());
+    if (n > 0) {
+        std::wmemcpy(dst, src.data(), n);
+    }
+    dst[n] = L'\0';
+}
+
+std::wstring BuildMenuLabel(
+    std::wstring_view base_title,
+    HotkeyAction action,
+    const std::vector<HotkeyRegistrationEntry>& entries) {
+    std::wstring label(base_title);
+    for (const auto& e : entries) {
+        if (e.action == action && e.binding.IsValid()) {
+            const std::wstring chord = Utf8ToWideLossy(FormatHotkeyChord(e.binding));
+            label += L"\t";
+            label += chord;
+            if (!e.registered) {
+                label += L" (!)";
+            }
+            break;
+        }
+    }
+    return label;
+}
+
+}  // namespace
+
+TrayController::~TrayController() noexcept {
+    Shutdown();
+}
+
+UniqueIcon TrayController::CreateFallbackVectorTrayIcon(int size_px) noexcept {
+    if (size_px <= 0) {
+        size_px = 16;
+    }
+    BITMAPV5HEADER bi{};
+    bi.bV5Size = sizeof(bi);
+    bi.bV5Width = size_px;
+    bi.bV5Height = -size_px;  // top-down 32-bit ARGB DIB
+    bi.bV5Planes = 1;
+    bi.bV5BitCount = 32;
+    bi.bV5Compression = BI_BITFIELDS;
+    bi.bV5RedMask = 0x00FF0000;
+    bi.bV5GreenMask = 0x0000FF00;
+    bi.bV5BlueMask = 0x000000FF;
+    bi.bV5AlphaMask = 0xFF000000;
+
+    void* bits = nullptr;
+    ScopedWindowDc screen_dc(nullptr);
+    if (!screen_dc.IsValid()) {
+        return UniqueIcon{};
+    }
+    UniqueBitmap color_bmp(::CreateDIBSection(
+        screen_dc.Get(),
+        reinterpret_cast<const BITMAPINFO*>(&bi),
+        DIB_RGB_COLORS,
+        &bits,
+        nullptr,
+        0));
+    if (!color_bmp.IsValid() || bits == nullptr) {
+        return UniqueIcon{};
+    }
+
+    auto* pixels = static_cast<uint32_t*>(bits);
+    const int margin = std::max(1, size_px / 10);
+    const int center = size_px / 2;
+    const int dot_r2 = std::max(2, (size_px / 5) * (size_px / 5));
+
+    for (int y = 0; y < size_px; ++y) {
+        for (int x = 0; x < size_px; ++x) {
+            if (x < margin || x >= size_px - margin || y < margin || y >= size_px - margin) {
+                pixels[y * size_px + x] = 0x00000000u;
+                continue;
+            }
+            const int dx = x - center;
+            const int dy = y - center;
+            const bool is_dot = (dx * dx + dy * dy) <= dot_r2;
+            const bool is_border = (x == margin || x == size_px - margin - 1 ||
+                                    y == margin || y == size_px - margin - 1);
+            if (is_dot || is_border) {
+                pixels[y * size_px + x] = 0xFFF8FFFCu;
+            } else {
+                pixels[y * size_px + x] = 0xFF109888u;
+            }
+        }
+    }
+
+    UniqueBitmap mask_bmp(::CreateBitmap(size_px, size_px, 1, 1, nullptr));
+    if (!mask_bmp.IsValid()) {
+        return UniqueIcon{};
+    }
+
+    ICONINFO ii{};
+    ii.fIcon = TRUE;
+    ii.hbmMask = mask_bmp.Get();
+    ii.hbmColor = color_bmp.Get();
+    return UniqueIcon(::CreateIconIndirect(&ii));
+}
+
+Status TrayController::Initialize(HWND owner_hwnd, HINSTANCE hinstance, std::wstring_view tooltip) {
+    if (owner_hwnd == nullptr || !::IsWindow(owner_hwnd)) {
+        return Status::Error(ErrorCode::kInvalidArgument, "Invalid owner HWND for TrayController");
+    }
+
+    Shutdown();
+    owner_hwnd_ = owner_hwnd;
+    hinstance_ = hinstance;
+    tooltip_ = std::wstring(tooltip);
+    taskbar_created_msg_ = ::RegisterWindowMessageW(L"TaskbarCreated");
+
+    const int icon_w = ::GetSystemMetrics(SM_CXSMICON);
+    const int icon_h = ::GetSystemMetrics(SM_CYSMICON);
+    if (hinstance_ != nullptr) {
+        HICON loaded = static_cast<HICON>(::LoadImageW(
+            hinstance_,
+            MAKEINTRESOURCEW(IDI_APP_ICON),
+            IMAGE_ICON,
+            icon_w,
+            icon_h,
+            LR_DEFAULTCOLOR));
+        owned_icon_.Reset(loaded);
+    }
+    if (!owned_icon_.IsValid()) {
+        owned_icon_ = CreateFallbackVectorTrayIcon(icon_w);
+    }
+    active_icon_ = owned_icon_.IsValid() ? owned_icon_.Get() : ::LoadIconW(nullptr, IDI_APPLICATION);
+
+    if (!AddOrRestoreTrayIcon()) {
+        const DWORD err = ::GetLastError();
+        LIVEPIN_LOG_WIN32("Tray", "Shell_NotifyIconW(NIM_ADD)", err);
+        return Status::Error(ErrorCode::kSystemApiFailure, "Failed to register system tray icon", err);
+    }
+
+    LIVEPIN_LOG_INFO("Tray", "System tray icon initialized");
+    return Status::Ok();
+}
+
+bool TrayController::AddOrRestoreTrayIcon() noexcept {
+    if (owner_hwnd_ == nullptr) {
+        return false;
+    }
+    NOTIFYICONDATAW nid{};
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = owner_hwnd_;
+    nid.uID = kTrayIconId;
+    nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    nid.uCallbackMessage = kTrayCallbackMessage;
+    nid.hIcon = active_icon_;
+    CopyWideTruncated(nid.szTip, sizeof(nid.szTip) / sizeof(nid.szTip[0]), tooltip_);
+
+    if (!::Shell_NotifyIconW(NIM_ADD, &nid)) {
+        // Might already exist on shell refresh; attempt NIM_MODIFY fallback.
+        if (!::Shell_NotifyIconW(NIM_MODIFY, &nid)) {
+            icon_added_ = false;
+            return false;
+        }
+    }
+    icon_added_ = true;
+    return true;
+}
+
+void TrayController::Shutdown() noexcept {
+    if (icon_added_ && owner_hwnd_ != nullptr) {
+        NOTIFYICONDATAW nid{};
+        nid.cbSize = sizeof(nid);
+        nid.hWnd = owner_hwnd_;
+        nid.uID = kTrayIconId;
+        ::Shell_NotifyIconW(NIM_DELETE, &nid);
+    }
+    icon_added_ = false;
+    active_icon_ = nullptr;
+    owned_icon_.Reset();
+    owner_hwnd_ = nullptr;
+}
+
+void TrayController::SetCommandCallback(CommandCallback callback) {
+    callback_ = std::move(callback);
+}
+
+void TrayController::UpdateHotkeyStatus(const std::vector<HotkeyRegistrationEntry>& entries) noexcept {
+    hotkey_entries_ = entries;
+}
+
+Status TrayController::ShowBalloonNotification(std::wstring_view title, std::wstring_view info) noexcept {
+    if (!icon_added_ || owner_hwnd_ == nullptr) {
+        return Status::Error(ErrorCode::kInvalidArgument, "Tray icon not initialized");
+    }
+    NOTIFYICONDATAW nid{};
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = owner_hwnd_;
+    nid.uID = kTrayIconId;
+    nid.uFlags = NIF_INFO;
+    nid.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;
+    CopyWideTruncated(nid.szInfoTitle, sizeof(nid.szInfoTitle) / sizeof(nid.szInfoTitle[0]), title);
+    CopyWideTruncated(nid.szInfo, sizeof(nid.szInfo) / sizeof(nid.szInfo[0]), info);
+
+    if (!::Shell_NotifyIconW(NIM_MODIFY, &nid)) {
+        const DWORD err = ::GetLastError();
+        LIVEPIN_LOG_WIN32("Tray", "Shell_NotifyIconW(NIF_INFO)", err);
+        return Status::Error(ErrorCode::kSystemApiFailure, "Failed to display tray notification", err);
+    }
+    return Status::Ok();
+}
+
+void TrayController::ShowContextMenu() noexcept {
+    if (owner_hwnd_ == nullptr) {
+        return;
+    }
+
+    UniqueMenu menu(::CreatePopupMenu());
+    if (!menu.IsValid()) {
+        LIVEPIN_LOG_WIN32("Tray", "CreatePopupMenu", ::GetLastError());
+        return;
+    }
+
+    const std::wstring lbl_select = BuildMenuLabel(L"智能框选", HotkeyAction::kRegionSelect, hotkey_entries_);
+    const std::wstring lbl_sticky = BuildMenuLabel(L"活贴纸截图 (OCR/表格/翻译)", HotkeyAction::kLiveSticky, hotkey_entries_);
+    const std::wstring lbl_pip = BuildMenuLabel(L"局部画中画置顶 (Live PiP)", HotkeyAction::kLivePip, hotkey_entries_);
+    const std::wstring lbl_gif = BuildMenuLabel(L"极速框选录 GIF", HotkeyAction::kInstantGif, hotkey_entries_);
+
+    ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kRegionSelect), lbl_select.c_str());
+    ::AppendMenuW(menu.Get(), MF_SEPARATOR, 0, nullptr);
+    ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kLiveSticky), lbl_sticky.c_str());
+    ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kLivePip), lbl_pip.c_str());
+    ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kInstantGif), lbl_gif.c_str());
+    ::AppendMenuW(menu.Get(), MF_SEPARATOR, 0, nullptr);
+    ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kReloadConfig), L"重新加载配置文件");
+    ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kOpenConfigFolder), L"打开配置与日志目录");
+    ::AppendMenuW(menu.Get(), MF_SEPARATOR, 0, nullptr);
+    ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kExitApp), L"退出 LivePin");
+
+    ::SetMenuDefaultItem(menu.Get(), static_cast<UINT>(TrayCommand::kRegionSelect), FALSE);
+
+    POINT pt{};
+    ::GetCursorPos(&pt);
+
+    // Microsoft KB135788 requirement: set owner foreground before TrackPopupMenuEx
+    // and post WM_NULL afterward so clicking outside cleanly dismisses the menu.
+    ::SetForegroundWindow(owner_hwnd_);
+    const BOOL selected = ::TrackPopupMenuEx(
+        menu.Get(),
+        TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+        pt.x,
+        pt.y,
+        owner_hwnd_,
+        nullptr);
+    ::PostMessageW(owner_hwnd_, WM_NULL, 0, 0);
+
+    if (selected != 0 && callback_) {
+        callback_(static_cast<TrayCommand>(selected));
+    }
+}
+
+bool TrayController::HandleWindowMessage(UINT msg, WPARAM /*wparam*/, LPARAM lparam) {
+    if (taskbar_created_msg_ != 0 && msg == taskbar_created_msg_) {
+        LIVEPIN_LOG_INFO("Tray", "Explorer TaskbarCreated broadcast detected; restoring tray icon");
+        AddOrRestoreTrayIcon();
+        return true;
+    }
+
+    if (msg != kTrayCallbackMessage) {
+        return false;
+    }
+
+    const UINT mouse_event = static_cast<UINT>(LOWORD(lparam));
+    switch (mouse_event) {
+        case WM_RBUTTONUP:
+        case WM_CONTEXTMENU:
+            ShowContextMenu();
+            return true;
+        case WM_LBUTTONDBLCLK:
+            if (callback_) {
+                callback_(TrayCommand::kRegionSelect);
+            }
+            return true;
+        default:
+            break;
+    }
+    return false;
+}
+
+}  // namespace livepin

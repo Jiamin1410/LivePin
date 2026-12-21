@@ -1,0 +1,73 @@
+#ifndef LIVEPIN_APP_TRAY_CONTROLLER_H_
+#define LIVEPIN_APP_TRAY_CONTROLLER_H_
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include <cstdint>
+#include <functional>
+#include <string_view>
+#include <vector>
+
+#include "livepin/app/hotkey_manager.h"
+#include "livepin/core/status.h"
+#include "livepin/platform/raii_handles.h"
+
+namespace livepin {
+
+enum class TrayCommand : uint32_t {
+    kRegionSelect = 2001,
+    kLiveSticky = 2002,
+    kLivePip = 2003,
+    kInstantGif = 2004,
+    kReloadConfig = 2010,
+    kOpenConfigFolder = 2011,
+    kExitApp = 2099
+};
+
+class TrayController {
+public:
+    static constexpr UINT kTrayCallbackMessage = WM_APP + 1;
+
+    using CommandCallback = std::function<void(TrayCommand)>;
+
+    TrayController() = default;
+    ~TrayController() noexcept;
+
+    TrayController(const TrayController&) = delete;
+    TrayController& operator=(const TrayController&) = delete;
+
+    Status Initialize(HWND owner_hwnd, HINSTANCE hinstance, std::wstring_view tooltip);
+    void Shutdown() noexcept;
+
+    void SetCommandCallback(CommandCallback callback);
+    void UpdateHotkeyStatus(const std::vector<HotkeyRegistrationEntry>& entries) noexcept;
+    Status ShowBalloonNotification(std::wstring_view title, std::wstring_view info) noexcept;
+
+    // Handles custom tray callback messages and Explorer "TaskbarCreated" recovery.
+    bool HandleWindowMessage(UINT msg, WPARAM wparam, LPARAM lparam);
+
+private:
+    bool AddOrRestoreTrayIcon() noexcept;
+    void ShowContextMenu() noexcept;
+    static UniqueIcon CreateFallbackVectorTrayIcon(int size_px) noexcept;
+
+    HWND owner_hwnd_ = nullptr;
+    HINSTANCE hinstance_ = nullptr;
+    UINT taskbar_created_msg_ = 0;
+    bool icon_added_ = false;
+    UniqueIcon owned_icon_;
+    HICON active_icon_ = nullptr;
+    std::wstring tooltip_;
+    std::vector<HotkeyRegistrationEntry> hotkey_entries_;
+    CommandCallback callback_;
+};
+
+}  // namespace livepin
+
+#endif  // LIVEPIN_APP_TRAY_CONTROLLER_H_
