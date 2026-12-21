@@ -16,6 +16,7 @@
 #include "livepin/app/tray_controller.h"
 #include "livepin/core/json_config.h"
 #include "livepin/core/status.h"
+#include "livepin/overlay/region_selector_overlay.h"
 #include "livepin/platform/raii_handles.h"
 
 namespace livepin {
@@ -24,6 +25,8 @@ struct AppLaunchOptions {
     // Optional automated verification timer: if > 0, exits cleanly after N ms.
     // Normal production run has smoke_test_exit_ms == 0 (zero timers, 0.0% idle CPU).
     uint32_t smoke_test_exit_ms = 0;
+    // Automated M1 quality gate: runs N open -> D2D render -> cancel cycles and prints telemetry.
+    uint32_t benchmark_selector_cycles = 0;
     bool allow_multi_instance = false;
     std::string custom_config_path;
 };
@@ -53,6 +56,7 @@ private:
 
     void OnHotkeyTriggered(HotkeyAction action);
     void OnTrayCommand(TrayCommand cmd);
+    void OnSelectionCompleted(const SelectionOutcome& outcome);
     void ReloadConfiguration();
     void OpenConfigurationFolder() const noexcept;
 
@@ -69,6 +73,7 @@ private:
 
     HotkeyManager hotkey_manager_;
     TrayController tray_controller_;
+    RegionSelectorOverlay selector_overlay_;
     bool initialized_ = false;
 };
 

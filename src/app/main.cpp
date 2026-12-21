@@ -50,6 +50,12 @@ livepin::AppLaunchOptions ParseCommandLineOptions() {
             if (ms > 0 && ms <= 600000UL) {
                 opts.smoke_test_exit_ms = static_cast<uint32_t>(ms);
             }
+        } else if (std::wcscmp(arg, L"--benchmark-selector") == 0 && i + 1 < argc) {
+            wchar_t* end_ptr = nullptr;
+            const unsigned long cycles = std::wcstoul(argv.Get()[++i], &end_ptr, 10);
+            if (cycles > 0 && cycles <= 5000UL) {
+                opts.benchmark_selector_cycles = static_cast<uint32_t>(cycles);
+            }
         } else if (std::wcscmp(arg, L"--config") == 0 && i + 1 < argc) {
             opts.custom_config_path = livepin::WideToUtf8Lossy(argv.Get()[++i]);
         }

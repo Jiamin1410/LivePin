@@ -80,16 +80,20 @@ add_library(
         src/platform/dpi_geometry.cpp
         src/platform/json_parser.cpp
         src/app/json_config.cpp
+        src/overlay/selector_layout.cpp
+        src/overlay/selector_state.cpp
 )
 target_include_directories(livepin_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(livepin_core PUBLIC livepin_build_flags)
 
-# 2. Windows Platform Abstraction Library (RAII handles, Structured Logger, PerMonitorV2 DPI HAL)
+# 2. Windows Platform Abstraction Library (RAII handles, Logger, PerMonitorV2 DPI, Snapshot, Z-Order Scanner)
 add_library(
     livepin_platform
     STATIC
         src/platform/logger.cpp
         src/platform/win32_dpi.cpp
+        src/platform/desktop_snapshot.cpp
+        src/platform/window_enumerator.cpp
 )
 target_include_directories(livepin_platform PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(
@@ -97,11 +101,38 @@ target_link_libraries(
     PUBLIC
         livepin_core
         livepin_build_flags
+        d3d11
+        dxgi
+        dwmapi
         user32
         gdi32
 )
 
-# 3. Main Win32 System Tray Executable
+# 3. Direct2D Unified Region Selector Overlay Library
+add_library(
+    livepin_overlay
+    STATIC
+        src/overlay/d2d_resources.cpp
+        src/overlay/region_selector_overlay.cpp
+        src/overlay/region_selector_render.cpp
+        src/overlay/region_selector_benchmark.cpp
+)
+target_include_directories(livepin_overlay PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(
+    livepin_overlay
+    PUBLIC
+        livepin_platform
+        livepin_core
+        livepin_build_flags
+        d2d1
+        dwrite
+        dwmapi
+        ole32
+        user32
+        gdi32
+)
+
+# 4. Main Win32 System Tray Executable
 add_executable(
     LivePin
     WIN32
@@ -120,6 +151,7 @@ target_include_directories(
 target_link_libraries(
     LivePin
     PRIVATE
+        livepin_overlay
         livepin_platform
         livepin_core
         livepin_build_flags
@@ -129,7 +161,7 @@ target_link_libraries(
         user32
 )
 
-# 4. CTest Automated Unit Test Suite
+# 5. CTest Automated Unit & Integration Test Suite
 if(LIVEPIN_BUILD_TESTS)
     enable_testing()
 
@@ -144,6 +176,7 @@ if(LIVEPIN_BUILD_TESTS)
         target_link_libraries(
             ${target_name}
             PRIVATE
+                livepin_overlay
                 livepin_platform
                 livepin_core
                 livepin_build_flags
@@ -155,4 +188,6 @@ if(LIVEPIN_BUILD_TESTS)
     livepin_add_test(test_dpi_geometry tests/test_dpi_geometry.cpp)
     livepin_add_test(test_json_config tests/test_json_config.cpp)
     livepin_add_test(test_platform_raii tests/test_platform_raii.cpp)
+    livepin_add_test(test_selector_model tests/test_selector_model.cpp)
+    livepin_add_test(test_selector_overlay tests/test_selector_overlay.cpp)
 endif()
