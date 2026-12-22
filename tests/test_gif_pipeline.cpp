@@ -217,28 +217,27 @@ void TestLiveCaptureSessionAndMultiFormatClipboard() {
 
     ::DeleteFileW(out_path.c_str());
 
-    // 3. Verify max output size circuit breaker auto-stops recording & produces a valid GIF
+    // 3. Verify strict max output size circuit breaker keeps final GIF strictly <= limit
     const std::wstring cb_path = dir_res.value() + L"\\TestRun_SizeBreaker.gif";
     livepin::GifRecordingSession cb_session;
-    cb_session.SetMaxOutputBytesOverride(220u);  // triggers after first couple distinct color frames
+    constexpr uint64_t kStrictCapBytes = 420u;
+    cb_session.SetMaxOutputBytesOverride(kStrictCapBytes);
     LP_EXPECT_TRUE(cb_session.Start(region, cfg, cb_path, nullptr, 0).ok());
 
     const COLORREF palette[5] = {
         RGB(239, 68, 68), RGB(245, 158, 11), RGB(16, 185, 129), RGB(59, 130, 246), RGB(168, 85, 247)
     };
-    for (int i = 0; i < 12; ++i) {
+    for (int i = 0; i < 14; ++i) {
         ::SetWindowLongPtrW(box.Get(), GWLP_USERDATA, static_cast<LONG_PTR>(palette[i % 5]));
         ::InvalidateRect(box.Get(), nullptr, FALSE);
         ::UpdateWindow(box.Get());
         ::Sleep(75);
     }
-    // Intentionally do NOT call cb_session.RequestStop() first if breaker already triggered;
-    // call RequestStop() only as a safety fallback in case of unexpectedly tiny compression.
     const livepin::GifRecordingResult cb_res = cb_session.TakeResult();
     LP_EXPECT_TRUE(cb_res.success);
     LP_EXPECT_TRUE(cb_res.stopped_by_size_limit);
     LP_EXPECT_FALSE(cb_res.stopped_by_duration_limit);
-    LP_EXPECT_TRUE(cb_res.gif_bytes.size() >= 220u);
+    LP_EXPECT_TRUE(cb_res.gif_bytes.size() > 32u && cb_res.gif_bytes.size() <= kStrictCapBytes);
     LP_EXPECT_TRUE(std::memcmp(cb_res.gif_bytes.data(), "GIF89a", 6u) == 0);
     LP_EXPECT_EQ(cb_res.gif_bytes.back(), static_cast<uint8_t>(0x3Bu));
     ::DeleteFileW(cb_path.c_str());

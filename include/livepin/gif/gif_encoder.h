@@ -24,7 +24,8 @@ typedef enum gif_result {
     GIF_OK = 0,
     GIF_ERR_INVALID_ARG = 1,
     GIF_ERR_OUT_OF_MEMORY = 2,
-    GIF_ERR_FINISHED = 3
+    GIF_ERR_FINISHED = 3,
+    GIF_ERR_SIZE_LIMIT = 4
 } gif_result;
 
 typedef struct gif_encoder_options {
@@ -32,6 +33,8 @@ typedef struct gif_encoder_options {
     int32_t height;
     /* 0 = loop forever (NETSCAPE2.0), N = repeat N times, -1 = no loop extension. */
     int32_t loop_count;
+    /* 0 = unlimited; otherwise strictly caps final GIF byte size (including trailer) <= limit. */
+    uint64_t max_output_bytes;
 } gif_encoder_options;
 
 typedef struct gif_encoder_stats {
@@ -40,6 +43,7 @@ typedef struct gif_encoder_stats {
     uint32_t frames_merged;
     uint32_t total_delay_cs;
     uint64_t output_bytes;
+    int hit_size_limit;
 } gif_encoder_stats;
 
 gif_encoder* gif_encoder_create(const gif_encoder_options* options);

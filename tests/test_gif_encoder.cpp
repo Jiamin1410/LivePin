@@ -286,7 +286,7 @@ bool CanvasMatchesBgra(const std::vector<uint8_t>& rgb, const std::vector<uint8_
 
 void TestIdenticalFrameMergeAndDirtyRect() {
     const int w = 64, h = 48;
-    gif_encoder_options opts{w, h, 0};
+    gif_encoder_options opts{w, h, 0, 0};
     gif_encoder* enc = gif_encoder_create(&opts);
     LP_EXPECT_TRUE(enc != nullptr);
 
@@ -343,7 +343,7 @@ void TestIdenticalFrameMergeAndDirtyRect() {
 void TestLzwMultiClearResetLossless() {
     // 160x120 = 19,200 pseudo-random pixels from 64 exact colors -> forces > 4 LZW table resets (4096).
     const int w = 160, h = 120;
-    gif_encoder_options opts{w, h, 0};
+    gif_encoder_options opts{w, h, 0, 0};
     gif_encoder* enc = gif_encoder_create(&opts);
     LP_EXPECT_TRUE(enc != nullptr);
 
@@ -374,7 +374,7 @@ void TestLzwMultiClearResetLossless() {
 void TestMedianCutRichColorsAndTimelineDrift() {
     // 128x128 smooth RGB gradient (> 10,000 distinct colors) -> exercises median-cut quantizer.
     const int w = 128, h = 128;
-    gif_encoder_options opts{w, h, 0};
+    gif_encoder_options opts{w, h, 0, 0};
     gif_encoder* enc = gif_encoder_create(&opts);
     LP_EXPECT_TRUE(enc != nullptr);
 
@@ -428,7 +428,7 @@ void TestMedianCutRichColorsAndTimelineDrift() {
 void Test800x600UiAnimationCompressionGate() {
     // Simulate PRD acceptance: 800x600 desktop app, 6s @ 15fps (90 frames), cursor & button clicks.
     const int w = 800, h = 600;
-    gif_encoder_options opts{w, h, 0};
+    gif_encoder_options opts{w, h, 0, 0};
     gif_encoder* enc = gif_encoder_create(&opts);
     LP_EXPECT_TRUE(enc != nullptr);
 
@@ -463,6 +463,56 @@ void Test800x600UiAnimationCompressionGate() {
     gif_encoder_destroy(enc);
 }
 
+void TestStrictMaxOutputBytesCap() {
+    // Verify transactional rollback keeps final GIF strictly <= max_output_bytes (to the byte!).
+    const int w = 96, h = 64;
+    const uint64_t kCap = 4096u;
+    gif_encoder_options opts{w, h, 0, kCap};
+    gif_encoder* enc = gif_encoder_create(&opts);
+    LP_EXPECT_TRUE(enc != nullptr);
+
+    std::vector<uint8_t> frame;
+    FillSolidBgra(frame, w, h, 24, 32, 48);  // Frame 0 is compact (~200 bytes)
+    LP_EXPECT_EQ(gif_encoder_add_frame(enc, frame.data(), w * 4, 0), GIF_OK);
+
+    uint32_t rng = 0xCAFEBABEu;
+    bool hit_limit = false;
+    for (int i = 1; i < 40; ++i) {
+        // Mutate a 32x32 noisy patch each frame (~700 bytes/frame) until rollback triggers at 4096B.
+        for (int y = 8; y < 40; ++y) {
+            for (int x = 8; x < 40; ++x) {
+                rng = rng * 1664525u + 1013904223u;
+                const size_t o = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4u;
+                frame[o + 0] = static_cast<uint8_t>((rng >> 24) & 0xC0u);
+                frame[o + 1] = static_cast<uint8_t>((rng >> 16) & 0xC0u);
+                frame[o + 2] = static_cast<uint8_t>((rng >> 8) & 0xC0u);
+                frame[o + 3] = 255u;
+            }
+        }
+        const gif_result r = gif_encoder_add_frame(enc, frame.data(), w * 4, static_cast<uint32_t>(i * 67));
+        if (r == GIF_ERR_SIZE_LIMIT) {
+            hit_limit = true;
+            break;
+        }
+        LP_EXPECT_EQ(r, GIF_OK);
+    }
+    LP_EXPECT_TRUE(hit_limit);
+    LP_EXPECT_EQ(gif_encoder_finish(enc, 3000), GIF_OK);
+
+    gif_encoder_stats st{};
+    gif_encoder_get_stats(enc, &st);
+    LP_EXPECT_EQ(st.hit_size_limit, 1);
+    LP_EXPECT_TRUE(st.frames_written >= 2u);
+
+    size_t sz = 0;
+    const uint8_t* data = gif_encoder_data(enc, &sz);
+    LP_EXPECT_TRUE(sz <= kCap);  // Strict <= cap (never even 1 byte over!)
+    DecodedGif dec;
+    LP_EXPECT_TRUE(DecodeGif89a(data, sz, dec));
+    LP_EXPECT_EQ(dec.frames.size(), static_cast<size_t>(st.frames_written));
+    gif_encoder_destroy(enc);
+}
+
 }  // namespace
 
 int main() {
@@ -470,5 +520,6 @@ int main() {
     TestLzwMultiClearResetLossless();
     TestMedianCutRichColorsAndTimelineDrift();
     Test800x600UiAnimationCompressionGate();
+    TestStrictMaxOutputBytesCap();
     return livepin_test::FinalizeSuite("test_gif_encoder");
 }

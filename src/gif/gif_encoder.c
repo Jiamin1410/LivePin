@@ -8,6 +8,7 @@ struct gif_encoder {
     int32_t width;
     int32_t height;
     int32_t loop_count;
+    uint64_t max_output_bytes;
     int finished;
 
     gif_buf out;
@@ -208,6 +209,9 @@ static gif_result encode_pending_frame(gif_encoder* enc, uint32_t next_ts_ms) {
         return GIF_ERR_OUT_OF_MEMORY;
     }
 
+    /* Snapshot buffer offset before writing frame so we can roll back strictly <= max_output_bytes. */
+    const size_t saved_size = enc->out.size;
+
     /* Graphic Control Extension: disposal = 1 (do not dispose / preserve canvas). */
     const uint8_t gce_packed = (uint8_t)(0x04u | ((pal.trans_index >= 0) ? 0x01u : 0x00u));
     gif_buf_put_u8(&enc->out, 0x21u);
@@ -230,6 +234,16 @@ static gif_result encode_pending_frame(gif_encoder* enc, uint32_t next_ts_ms) {
 
     if (!gif_lzw_encode(&enc->out, enc->index_scratch, (size_t)dw * (size_t)dh, pal.min_code_size)) {
         return GIF_ERR_OUT_OF_MEMORY;
+    }
+
+    /* Reserve 1 byte for the mandatory 0x3B trailer so final file is strictly <= max_output_bytes. */
+    if (enc->max_output_bytes > 0u &&
+        enc->stats.frames_written > 0u &&
+        (uint64_t)enc->out.size + 1u > enc->max_output_bytes) {
+        enc->out.size = saved_size;
+        enc->stats.hit_size_limit = 1;
+        enc->stats.output_bytes = (uint64_t)saved_size;
+        return GIF_ERR_SIZE_LIMIT;
     }
 
     enc->stats.frames_written++;
@@ -255,6 +269,7 @@ gif_encoder* gif_encoder_create(const gif_encoder_options* options) {
     enc->width = options->width;
     enc->height = options->height;
     enc->loop_count = options->loop_count;
+    enc->max_output_bytes = options->max_output_bytes;
 
     pixel_count = (size_t)options->width * (size_t)options->height;
     frame_bytes = pixel_count * 4u;
@@ -297,6 +312,10 @@ gif_result gif_encoder_add_frame(
     }
     if (enc->finished) {
         return GIF_ERR_FINISHED;
+    }
+
+    if (enc->stats.hit_size_limit) {
+        return GIF_ERR_SIZE_LIMIT;
     }
 
     enc->stats.frames_submitted++;
@@ -342,13 +361,13 @@ gif_result gif_encoder_finish(gif_encoder* enc, uint32_t end_timestamp_ms) {
         return GIF_ERR_FINISHED;
     }
 
-    if (enc->has_pending) {
+    if (enc->has_pending && !enc->stats.hit_size_limit) {
         uint32_t final_ts = end_timestamp_ms;
         if (final_ts < enc->last_ts_ms + 20u) {
             final_ts = enc->last_ts_ms + 20u;
         }
         const gif_result res = encode_pending_frame(enc, final_ts);
-        if (res != GIF_OK) {
+        if (res != GIF_OK && res != GIF_ERR_SIZE_LIMIT) {
             return res;
         }
         enc->has_pending = 0;

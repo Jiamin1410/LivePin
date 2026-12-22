@@ -308,7 +308,7 @@ void GifRecordingSession::RunCapture() noexcept {
 }
 
 void GifRecordingSession::RunEncode() noexcept {
-    gif_encoder_options opts{region_.width, region_.height, 0};
+    gif_encoder_options opts{region_.width, region_.height, 0, max_output_bytes_};
     gif_encoder* enc = gif_encoder_create(&opts);
     const int32_t stride = region_.width * 4;
 
@@ -324,10 +324,8 @@ void GifRecordingSession::RunEncode() noexcept {
         const SpscFrameRing::Slot* slot = ring_.BeginRead();
         if (slot != nullptr) {
             if (enc != nullptr) {
-                (void)gif_encoder_add_frame(enc, slot->pixels.data(), stride, slot->timestamp_ms);
-                gif_encoder_stats cur_st{};
-                gif_encoder_get_stats(enc, &cur_st);
-                if (max_output_bytes_ > 0 && cur_st.output_bytes >= max_output_bytes_) {
+                const gif_result add_res = gif_encoder_add_frame(enc, slot->pixels.data(), stride, slot->timestamp_ms);
+                if (add_res == GIF_ERR_SIZE_LIMIT) {
                     size_limit_hit_.store(true, std::memory_order_release);
                     uint32_t expected = 0;
                     (void)stop_request_ms_.compare_exchange_strong(expected, NowMs(), std::memory_order_acq_rel);
@@ -361,7 +359,7 @@ void GifRecordingSession::RunEncode() noexcept {
         result_.frames_merged = st.frames_merged;
         result_.frames_dropped = frames_dropped_.load(std::memory_order_relaxed);
         result_.duration_s = static_cast<double>(st.total_delay_cs) / 100.0;
-        result_.stopped_by_size_limit = size_limit_hit_.load(std::memory_order_acquire);
+        result_.stopped_by_size_limit = size_limit_hit_.load(std::memory_order_acquire) || (st.hit_size_limit != 0);
         result_.stopped_by_duration_limit = duration_limit_hit_.load(std::memory_order_acquire);
         result_.backend = backend_;
 
