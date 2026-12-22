@@ -16,6 +16,7 @@
 #include "livepin/app/tray_controller.h"
 #include "livepin/core/json_config.h"
 #include "livepin/core/status.h"
+#include "livepin/gif/gif_recorder_controller.h"
 #include "livepin/overlay/region_selector_overlay.h"
 #include "livepin/pip/pip_session_manager.h"
 #include "livepin/platform/raii_handles.h"
@@ -76,6 +77,7 @@ private:
     TrayController tray_controller_;
     RegionSelectorOverlay selector_overlay_;
     PipSessionManager pip_manager_;
+    GifRecorderController gif_recorder_;
     bool initialized_ = false;
 };
 

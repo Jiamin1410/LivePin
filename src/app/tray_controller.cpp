@@ -208,6 +208,10 @@ void TrayController::UpdatePipSessionCounts(size_t active_pips, size_t click_thr
     click_through_pip_count_ = click_through_pips;
 }
 
+void TrayController::UpdateGifRecordingState(bool recording) noexcept {
+    gif_recording_ = recording;
+}
+
 Status TrayController::ShowBalloonNotification(std::wstring_view title, std::wstring_view info) noexcept {
     if (!icon_added_ || owner_hwnd_ == nullptr) {
         return Status::Error(ErrorCode::kInvalidArgument, "Tray icon not initialized");
@@ -245,6 +249,10 @@ void TrayController::ShowContextMenu() noexcept {
     const std::wstring lbl_pip = BuildMenuLabel(L"局部画中画置顶 (Live PiP)", HotkeyAction::kLivePip, hotkey_entries_);
     const std::wstring lbl_gif = BuildMenuLabel(L"极速框选录 GIF", HotkeyAction::kInstantGif, hotkey_entries_);
 
+    if (gif_recording_) {
+        ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kStopGifRecording), L"\u25A0 \u505C\u6B62 GIF \u5F55\u5236\u5E76\u5B58\u5165\u526A\u8D34\u677F");
+        ::AppendMenuW(menu.Get(), MF_SEPARATOR, 0, nullptr);
+    }
     ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kRegionSelect), lbl_select.c_str());
     ::AppendMenuW(menu.Get(), MF_SEPARATOR, 0, nullptr);
     ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kLiveSticky), lbl_sticky.c_str());

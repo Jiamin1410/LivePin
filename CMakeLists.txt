@@ -83,6 +83,10 @@ add_library(
         src/overlay/selector_layout.cpp
         src/overlay/selector_state.cpp
         src/pip/pip_math.cpp
+        src/gif/gif_encoder.c
+        src/gif/gif_quantize.c
+        src/gif/gif_lzw.c
+        src/gif/clip_payload.cpp
 )
 target_include_directories(livepin_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(livepin_core PUBLIC livepin_build_flags)
@@ -155,6 +159,31 @@ target_link_libraries(
         gdi32
 )
 
+# 4b. Feature 2: Instant GIF Recorder (DXGI/GDI Capture + HUD + Clipboard) Library
+add_library(
+    livepin_gif
+    STATIC
+        src/gif/screen_capturer.cpp
+        src/gif/gif_recording_session.cpp
+        src/gif/gif_recorder_hud.cpp
+        src/gif/gif_clipboard.cpp
+        src/gif/gif_recorder_controller.cpp
+)
+target_include_directories(livepin_gif PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(
+    livepin_gif
+    PUBLIC
+        livepin_platform
+        livepin_core
+        livepin_build_flags
+        d3d11
+        dxgi
+        dwmapi
+        ole32
+        user32
+        gdi32
+)
+
 # 5. Main Win32 System Tray Executable
 add_executable(
     LivePin
@@ -174,6 +203,7 @@ target_include_directories(
 target_link_libraries(
     LivePin
     PRIVATE
+        livepin_gif
         livepin_pip
         livepin_overlay
         livepin_platform
@@ -200,6 +230,7 @@ if(LIVEPIN_BUILD_TESTS)
         target_link_libraries(
             ${target_name}
             PRIVATE
+                livepin_gif
                 livepin_pip
                 livepin_overlay
                 livepin_platform
@@ -217,4 +248,6 @@ if(LIVEPIN_BUILD_TESTS)
     livepin_add_test(test_selector_overlay tests/test_selector_overlay.cpp)
     livepin_add_test(test_pip_math tests/test_pip_math.cpp)
     livepin_add_test(test_pip_lifecycle tests/test_pip_lifecycle.cpp)
+    livepin_add_test(test_gif_encoder tests/test_gif_encoder.cpp)
+    livepin_add_test(test_gif_pipeline tests/test_gif_pipeline.cpp)
 endif()

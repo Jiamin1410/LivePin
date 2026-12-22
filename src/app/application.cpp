@@ -224,6 +224,16 @@ Status Application::Initialize(HINSTANCE hinstance, const AppLaunchOptions& opti
             pip_manager_.ClickThroughSessionCount());
     });
 
+    if (Status gif_st = gif_recorder_.Initialize(hinstance_, host_hwnd_.Get()); !gif_st.ok()) {
+        pip_manager_.Shutdown();
+        selector_overlay_.Shutdown();
+        host_hwnd_.Reset();
+        return gif_st;
+    }
+    gif_recorder_.SetStateChangedCallback([this](bool recording) {
+        tray_controller_.UpdateGifRecordingState(recording);
+    });
+
     hotkey_manager_.AttachWindow(host_hwnd_.Get());
     hotkey_manager_.SetCallback([this](HotkeyAction action) { OnHotkeyTriggered(action); });
     hotkey_manager_.ApplyConfig(config_.hotkeys);
@@ -298,6 +308,7 @@ void Application::Shutdown() noexcept {
     }
     LIVEPIN_LOG_INFO("App", "Shutting down LivePin cleanly");
 
+    gif_recorder_.Shutdown();
     pip_manager_.Shutdown();
     selector_overlay_.Shutdown();
     tray_controller_.Shutdown();
@@ -337,6 +348,9 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
     if (pip_manager_.HandleHostMessage(msg, wparam, lparam)) {
         return 0;
     }
+    if (gif_recorder_.HandleHostMessage(msg, wparam, lparam)) {
+        return 0;
+    }
 
     switch (msg) {
         case WM_HOTKEY:
@@ -355,6 +369,7 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
             break;
 
         case WM_CLOSE:
+            gif_recorder_.Shutdown();
             pip_manager_.CloseAllSessions();
             tray_controller_.Shutdown();
             hotkey_manager_.UnregisterAll();
@@ -377,6 +392,11 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
 
 void Application::OnHotkeyTriggered(HotkeyAction action) {
     LIVEPIN_LOG_INFO("App", "Hotkey action triggered: %s", HotkeyActionToDisplayName(action));
+    if (gif_recorder_.IsRecording() &&
+        (action == HotkeyAction::kInstantGif || action == HotkeyAction::kRegionSelect)) {
+        gif_recorder_.StopRecording();
+        return;
+    }
     SelectorEntryIntent intent = SelectorEntryIntent::kUnifiedPrompt;
     switch (action) {
         case HotkeyAction::kRegionSelect:
@@ -450,6 +470,15 @@ void Application::OnSelectionCompleted(const SelectionOutcome& outcome) {
         }
         return;
     }
+    if (outcome.action == SelectorAction::kConfirmInstantGif) {
+        const Status gif_st = gif_recorder_.StartRecording(outcome.selection_rect, config_.gif);
+        if (!gif_st.ok()) {
+            tray_controller_.ShowBalloonNotification(
+                L"极速录 GIF 启动失败",
+                Utf8ToWideLossy(gif_st.message));
+        }
+        return;
+    }
 
     wchar_t summary[160]{};
     std::swprintf(
@@ -483,6 +512,9 @@ void Application::OnTrayCommand(TrayCommand cmd) {
             break;
         case TrayCommand::kCloseAllPips:
             pip_manager_.CloseAllSessions();
+            break;
+        case TrayCommand::kStopGifRecording:
+            gif_recorder_.StopRecording();
             break;
         case TrayCommand::kReloadConfig:
             ReloadConfiguration();
