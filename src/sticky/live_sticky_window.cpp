@@ -244,7 +244,9 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
                 AnnotationItem draft{};
                 draft.tool = active_tool_;
                 draft.color = kAnnotationPalette[static_cast<size_t>(std::clamp(color_index_, 0, 5))];
-                draft.stroke_width = AnnotationStrokeForPreset(size_preset_);
+                draft.stroke_width = (active_tool_ == AnnotationTool::kMosaic)
+                    ? static_cast<float>(MosaicBlockSizeForPreset(size_preset_))
+                    : AnnotationStrokeForPreset(size_preset_);
                 draft.start = AnnotationPoint{ix, iy};
                 draft.end = draft.start;
                 if (active_tool_ == AnnotationTool::kBrush) {
@@ -282,6 +284,15 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
         }
 
         case WM_MOUSEMOVE: {
+            if (!mouse_inside_) {
+                mouse_inside_ = true;
+                TRACKMOUSEEVENT tme{};
+                tme.cbSize = sizeof(tme);
+                tme.dwFlags = TME_LEAVE;
+                tme.hwndTrack = hwnd;
+                ::TrackMouseEvent(&tme);
+                Render();
+            }
             POINT pt{static_cast<int16_t>(LOWORD(lparam)), static_cast<int16_t>(HIWORD(lparam))};
             if (drawing_annotation_) {
                 float ix = 0.0f, iy = 0.0f;
@@ -323,6 +334,14 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
             }
             return 0;
         }
+
+        case WM_MOUSELEAVE:
+            if (mouse_inside_ || hover_btn_ != ToolbarBtn::kNone) {
+                mouse_inside_ = false;
+                hover_btn_ = ToolbarBtn::kNone;
+                Render();
+            }
+            return 0;
 
         case WM_LBUTTONUP: {
             POINT pt{static_cast<int16_t>(LOWORD(lparam)), static_cast<int16_t>(HIWORD(lparam))};
@@ -373,11 +392,16 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
                 case ToolbarBtn::kAnnotArrow: SetActiveAnnotationTool(AnnotationTool::kArrow); break;
                 case ToolbarBtn::kAnnotBrush: SetActiveAnnotationTool(AnnotationTool::kBrush); break;
                 case ToolbarBtn::kAnnotText: SetActiveAnnotationTool(AnnotationTool::kText); break;
+                case ToolbarBtn::kAnnotMosaic: SetActiveAnnotationTool(AnnotationTool::kMosaic); break;
+                case ToolbarBtn::kAnnotRedact: SetActiveAnnotationTool(AnnotationTool::kRedact); break;
                 case ToolbarBtn::kAnnotUndo:
                     if (annotations_.Undo()) Render();
                     break;
                 case ToolbarBtn::kCopyAction:
                     CopySelectedTextOrImage();
+                    break;
+                case ToolbarBtn::kSaveAction:
+                    SaveAnnotatedImageToPngFile();
                     break;
                 case ToolbarBtn::kClose:
                     if (on_close_) on_close_(session_id_, false);
@@ -434,6 +458,7 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
                 if (wparam == 'Z' && annotations_.Undo()) { Render(); return 0; }
                 if (wparam == 'Y' && annotations_.Redo()) { Render(); return 0; }
                 if (wparam == 'C') { CopySelectedTextOrImage(); return 0; }
+                if (wparam == 'S') { SaveAnnotatedImageToPngFile(); return 0; }
                 if (wparam == 'A') { SelectAllOcrText(); return 0; }
             }
             if (wparam == '0') {

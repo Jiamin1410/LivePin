@@ -4,6 +4,16 @@ All notable changes to **Project 001 (`LivePin`)** are documented in this file.
 
 ---
 
+## [1.4.0] — 2026-12-22 (Direct Selector Copy/Save, Mosaic & Redaction Privacy Tools)
+
+### Added
+- **6-Button Direct Selector Action Bar**: expanded the floating selector bar to `[画中画] [录 GIF] [置顶] [保存] [复制] [取消]`, enabling 1-click copy to clipboard (`Ctrl+C`) or lossless PNG export (`Ctrl+S`) straight from region selection without creating a sticky window first.
+- **Privacy Redaction Tools (Mosaic & Opaque Redact)**: added `kMosaic` (block-averaged pixelation with 3 block sizes) and `kRedact` (100% opaque solid redaction bar) to `AnnotationDocument` and `LiveStickyWindow`, complete with `Ctrl+Z`/`Ctrl+Y` undo/redo and irreversible pixel baking on Copy & Save.
+- **Sticky Baked PNG Export (`Ctrl+S`)**: added toolbar save icon, context menu action, and `Ctrl+S` shortcut on `LiveStickyWindow` to export annotated/redacted screenshots as lossless PNG files via WIC.
+- **Low-Presence Toolbar Auto-Fade**: when the mouse leaves an idle sticky window, its toolbar icons automatically dim to keep the pinned image uncluttered, snapping back to full contrast on hover or tool activation.
+
+---
+
 ## [1.3.2] — 2026-12-22 (Stability Hardening, Press-to-Record Hotkeys & Direct Selector Copy/Save)
 
 ### Fixed

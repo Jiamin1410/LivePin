@@ -80,7 +80,7 @@ struct ToolbarButtonSpec {
 };
 
 struct FloatingToolbarLayout {
-    static constexpr size_t kButtonCount = 4;
+    static constexpr size_t kButtonCount = 6;
     PhysicalRect panel_bounds;
     std::array<ToolbarButtonSpec, kButtonCount> buttons;
 };

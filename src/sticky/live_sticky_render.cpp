@@ -14,7 +14,7 @@ D2D1_COLOR_F Rgba(float r, float g, float b, float a = 1.0f) noexcept {
     return D2D1::ColorF(r / 255.0f, g / 255.0f, b / 255.0f, a);
 }
 
-constexpr int kToolbarIconCount = 8;
+constexpr int kToolbarIconCount = 11;
 constexpr int kStyleItemCount = 9;  // 6 colors + 3 sizes
 
 }  // namespace
@@ -236,8 +236,11 @@ void LiveStickyWindow::RebuildToolbarButtons(
         {ToolbarBtn::kAnnotArrow, L"\u7BAD\u5934"},
         {ToolbarBtn::kAnnotBrush, L"\u753B\u7B14"},
         {ToolbarBtn::kAnnotText, L"\u6253\u5B57"},
+        {ToolbarBtn::kAnnotMosaic, L"\u9A6C\u8D5B\u514B\u6253\u7801"},
+        {ToolbarBtn::kAnnotRedact, L"\u7EAF\u8272\u906E\u6321\uFF08\u9690\u79C1\uFF09"},
         {ToolbarBtn::kAnnotUndo, L"\u64A4\u9500 (Ctrl+Z)"},
         {ToolbarBtn::kCopyAction, has_sel ? L"\u590D\u5236\u9009\u4E2D\u6587\u5B57 (Ctrl+C)" : L"\u590D\u5236\u622A\u56FE (Ctrl+C)"},
+        {ToolbarBtn::kSaveAction, L"\u4FDD\u5B58 PNG (Ctrl+S)"},
         {ToolbarBtn::kClose, L"\u5173\u95ED (Esc)"}
     };
 
@@ -314,6 +317,30 @@ void LiveStickyWindow::DrawToolbarIcon(
             rt->DrawLine(D2D1::Point2F(cx - u * 0.35f, cy + u * 0.85f), D2D1::Point2F(cx + u * 0.35f, cy + u * 0.85f), fg, sw);
             break;
         }
+        case ToolbarBtn::kAnnotMosaic: {
+            // Crisp 3x3 checkerboard grid (universal Mosaic / Pixelate icon)
+            const float cell = (u * 1.80f) / 3.0f;
+            const float x0 = cx - cell * 1.5f;
+            const float y0 = cy - cell * 1.5f;
+            for (int gy = 0; gy < 3; ++gy) {
+                for (int gx = 0; gx < 3; ++gx) {
+                    if (((gx + gy) & 1) == 0) {
+                        rt->FillRectangle(
+                            D2D1::RectF(x0 + gx * cell, y0 + gy * cell, x0 + (gx + 1) * cell, y0 + (gy + 1) * cell),
+                            fg);
+                    }
+                }
+            }
+            rt->DrawRectangle(D2D1::RectF(x0, y0, x0 + cell * 3.0f, y0 + cell * 3.0f), fg, sw * 0.7f);
+            break;
+        }
+        case ToolbarBtn::kAnnotRedact: {
+            // Solid opaque rounded block (irreversible redaction bar)
+            rt->FillRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(cx - u * 0.92f, cy - u * 0.68f, cx + u * 0.92f, cy + u * 0.68f), 2.0f, 2.0f),
+                fg);
+            break;
+        }
         case ToolbarBtn::kAnnotUndo: {
             // Curved left-turn undo arrow
             const D2D1_POINT_2F tip = D2D1::Point2F(cx - u * 0.85f, cy - u * 0.20f);
@@ -329,6 +356,16 @@ void LiveStickyWindow::DrawToolbarIcon(
             // Two overlapping sheets (universal Copy icon)
             rt->DrawRectangle(D2D1::RectF(cx - u * 0.75f, cy - u * 0.85f, cx + u * 0.35f, cy + u * 0.35f), fg, sw * 0.9f);
             rt->DrawRectangle(D2D1::RectF(cx - u * 0.25f, cy - u * 0.35f, cx + u * 0.85f, cy + u * 0.85f), fg, sw);
+            break;
+        }
+        case ToolbarBtn::kSaveAction: {
+            // Downward arrow into tray (Save PNG icon)
+            rt->DrawLine(D2D1::Point2F(cx, cy - u * 0.85f), D2D1::Point2F(cx, cy + u * 0.28f), fg, sw);
+            rt->DrawLine(D2D1::Point2F(cx - u * 0.48f, cy - u * 0.14f), D2D1::Point2F(cx, cy + u * 0.34f), fg, sw);
+            rt->DrawLine(D2D1::Point2F(cx + u * 0.48f, cy - u * 0.14f), D2D1::Point2F(cx, cy + u * 0.34f), fg, sw);
+            rt->DrawLine(D2D1::Point2F(cx - u * 0.82f, cy + u * 0.45f), D2D1::Point2F(cx - u * 0.82f, cy + u * 0.82f), fg, sw);
+            rt->DrawLine(D2D1::Point2F(cx - u * 0.82f, cy + u * 0.82f), D2D1::Point2F(cx + u * 0.82f, cy + u * 0.82f), fg, sw);
+            rt->DrawLine(D2D1::Point2F(cx + u * 0.82f, cy + u * 0.45f), D2D1::Point2F(cx + u * 0.82f, cy + u * 0.82f), fg, sw);
             break;
         }
         case ToolbarBtn::kClose: {
@@ -493,14 +530,19 @@ void LiveStickyWindow::RenderStyleBar(ID2D1RenderTarget* rt, float top_px, float
 }
 
 void LiveStickyWindow::RenderToolbar(ID2D1RenderTarget* rt, float top_px, float width_px, float height_px) noexcept {
+    // Low-presence auto-fade when pointer leaves and no interactive mode is active
+    const bool active_chrome = mouse_inside_ || active_tool_ != AnnotationTool::kNone || live_text_active_ || inline_edit_.IsValid();
+    const float fg_alpha = active_chrome ? 1.0f : 0.46f;
+    const float btn_alpha = active_chrome ? 1.0f : 0.45f;
+
     ComPtr<ID2D1SolidColorBrush> bar_bg, btn_bg, btn_hover, btn_active, btn_copy, fg_on, fg_dim;
     rt->CreateSolidColorBrush(Rgba(15, 23, 42), bar_bg.ReleaseAndGetAddressOf());
-    rt->CreateSolidColorBrush(Rgba(30, 41, 59), btn_bg.ReleaseAndGetAddressOf());
+    rt->CreateSolidColorBrush(Rgba(30, 41, 59, btn_alpha), btn_bg.ReleaseAndGetAddressOf());
     rt->CreateSolidColorBrush(Rgba(51, 65, 85), btn_hover.ReleaseAndGetAddressOf());
     rt->CreateSolidColorBrush(Rgba(37, 99, 235), btn_active.ReleaseAndGetAddressOf());  // Restrained Cobalt Blue
-    rt->CreateSolidColorBrush(Rgba(29, 78, 216), btn_copy.ReleaseAndGetAddressOf());
-    rt->CreateSolidColorBrush(Rgba(241, 245, 249), fg_on.ReleaseAndGetAddressOf());
-    rt->CreateSolidColorBrush(Rgba(100, 116, 139), fg_dim.ReleaseAndGetAddressOf());
+    rt->CreateSolidColorBrush(Rgba(29, 78, 216, active_chrome ? 1.0f : 0.60f), btn_copy.ReleaseAndGetAddressOf());
+    rt->CreateSolidColorBrush(Rgba(241, 245, 249, fg_alpha), fg_on.ReleaseAndGetAddressOf());
+    rt->CreateSolidColorBrush(Rgba(100, 116, 139, fg_alpha), fg_dim.ReleaseAndGetAddressOf());
     if (bar_bg) {
         rt->FillRectangle(D2D1::RectF(0.0f, top_px, width_px, top_px + height_px), bar_bg.Get());
     }
@@ -517,7 +559,9 @@ void LiveStickyWindow::RenderToolbar(ID2D1RenderTarget* rt, float top_px, float 
         } else if ((hit.id == ToolbarBtn::kAnnotRect && active_tool_ == AnnotationTool::kRect) ||
                    (hit.id == ToolbarBtn::kAnnotArrow && active_tool_ == AnnotationTool::kArrow) ||
                    (hit.id == ToolbarBtn::kAnnotBrush && active_tool_ == AnnotationTool::kBrush) ||
-                   (hit.id == ToolbarBtn::kAnnotText && active_tool_ == AnnotationTool::kText)) {
+                   (hit.id == ToolbarBtn::kAnnotText && active_tool_ == AnnotationTool::kText) ||
+                   (hit.id == ToolbarBtn::kAnnotMosaic && active_tool_ == AnnotationTool::kMosaic) ||
+                   (hit.id == ToolbarBtn::kAnnotRedact && active_tool_ == AnnotationTool::kRedact)) {
             fill = btn_active.Get();
         } else if (hit.id == ToolbarBtn::kCopyAction && (has_sel || !annotations_.Empty())) {
             fill = (hover_btn_ == hit.id) ? btn_active.Get() : btn_copy.Get();

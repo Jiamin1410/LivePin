@@ -21,8 +21,11 @@ enum StickyMenuCmd : UINT {
     kCmdAnnotArrow = 4112,
     kCmdAnnotBrush = 4113,
     kCmdAnnotText = 4114,
+    kCmdAnnotMosaic = 4117,
+    kCmdAnnotRedact = 4118,
     kCmdAnnotUndo = 4115,
     kCmdAnnotClear = 4116,
+    kCmdSavePng = 4119,
     kCmdResetView = 4108,
     kCmdCloseOne = 4109,
     kCmdCloseAll = 4110
@@ -206,11 +209,14 @@ void LiveStickyWindow::ShowContextMenu(POINT screen_pt) noexcept {
     ::AppendMenuW(menu.Get(), MF_STRING | (active_tool_ == AnnotationTool::kArrow ? MF_CHECKED : 0), kCmdAnnotArrow, L"\u6807\u6CE8\uFF1A\u7BAD\u5934");
     ::AppendMenuW(menu.Get(), MF_STRING | (active_tool_ == AnnotationTool::kBrush ? MF_CHECKED : 0), kCmdAnnotBrush, L"\u6807\u6CE8\uFF1A\u753B\u7B14");
     ::AppendMenuW(menu.Get(), MF_STRING | (active_tool_ == AnnotationTool::kText ? MF_CHECKED : 0), kCmdAnnotText, L"\u6807\u6CE8\uFF1A\u6253\u5B57");
+    ::AppendMenuW(menu.Get(), MF_STRING | (active_tool_ == AnnotationTool::kMosaic ? MF_CHECKED : 0), kCmdAnnotMosaic, L"\u6253\u7801\uFF1A\u9A6C\u8D5B\u514B");
+    ::AppendMenuW(menu.Get(), MF_STRING | (active_tool_ == AnnotationTool::kRedact ? MF_CHECKED : 0), kCmdAnnotRedact, L"\u6253\u7801\uFF1A\u7EAF\u8272\u906E\u6321");
     ::AppendMenuW(menu.Get(), MF_STRING | (annotations_.CanUndo() ? 0 : MF_GRAYED), kCmdAnnotUndo, L"\u64A4\u9500\u4E0A\u4E00\u7B14\u6807\u6CE8 (Ctrl+Z)");
     ::AppendMenuW(menu.Get(), MF_STRING | (annotations_.Empty() ? MF_GRAYED : 0), kCmdAnnotClear, L"\u6E05\u7A7A\u5168\u90E8\u6807\u6CE8");
     ::AppendMenuW(menu.Get(), MF_SEPARATOR, 0, nullptr);
     ::AppendMenuW(menu.Get(), MF_STRING, kCmdCopyAction,
                   has_sel ? L"\u590D\u5236\u9009\u4E2D\u6587\u5B57 (Ctrl+C)" : L"\u590D\u5236\u5E26\u6807\u6CE8\u622A\u56FE (Ctrl+C)");
+    ::AppendMenuW(menu.Get(), MF_STRING, kCmdSavePng, L"\u4FDD\u5B58\u4E3A PNG \u56FE\u7247 (Ctrl+S)");
     ::AppendMenuW(menu.Get(), MF_STRING, kCmdResetView, L"\u91CD\u7F6E 100% \u5C3A\u5BF8\u4E0E\u900F\u660E\u5EA6 (0)");
     ::AppendMenuW(menu.Get(), MF_SEPARATOR, 0, nullptr);
     ::AppendMenuW(menu.Get(), MF_STRING, kCmdCloseOne, L"\u5173\u95ED\u6B64\u8D34\u7EB8 (Esc)");
@@ -238,9 +244,12 @@ void LiveStickyWindow::ShowContextMenu(POINT screen_pt) noexcept {
         case kCmdAnnotArrow: SetActiveAnnotationTool(AnnotationTool::kArrow); break;
         case kCmdAnnotBrush: SetActiveAnnotationTool(AnnotationTool::kBrush); break;
         case kCmdAnnotText: SetActiveAnnotationTool(AnnotationTool::kText); break;
+        case kCmdAnnotMosaic: SetActiveAnnotationTool(AnnotationTool::kMosaic); break;
+        case kCmdAnnotRedact: SetActiveAnnotationTool(AnnotationTool::kRedact); break;
         case kCmdAnnotUndo: if (annotations_.Undo()) Render(); break;
         case kCmdAnnotClear: annotations_.Clear(); Render(); break;
         case kCmdCopyAction: CopySelectedTextOrImage(); break;
+        case kCmdSavePng: SaveAnnotatedImageToPngFile(); break;
         case kCmdResetView:
             opacity_percent_ = 100;
             ApplyWindowOpacity();

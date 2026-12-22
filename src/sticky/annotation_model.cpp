@@ -21,6 +21,91 @@ float AnnotationFontSizeForPreset(int preset_index) noexcept {
     }
 }
 
+int32_t MosaicBlockSizeForPreset(int preset_index) noexcept {
+    switch (preset_index) {
+        case 0: return 8;
+        case 2: return 20;
+        default: return 13;
+    }
+}
+
+void ApplyMosaicRectToBgra(
+    uint8_t* bgra,
+    int32_t width,
+    int32_t height,
+    int32_t stride_bytes,
+    AnnotationPoint start,
+    AnnotationPoint end,
+    int32_t block_size_px) noexcept {
+    if (bgra == nullptr || width <= 0 || height <= 0 || stride_bytes < width * 4) return;
+    const int32_t x0 = std::clamp(static_cast<int32_t>(std::floor(std::min(start.x, end.x))), 0, width);
+    const int32_t y0 = std::clamp(static_cast<int32_t>(std::floor(std::min(start.y, end.y))), 0, height);
+    const int32_t x1 = std::clamp(static_cast<int32_t>(std::ceil(std::max(start.x, end.x))), 0, width);
+    const int32_t y1 = std::clamp(static_cast<int32_t>(std::ceil(std::max(start.y, end.y))), 0, height);
+    if (x1 <= x0 || y1 <= y0) return;
+
+    const int32_t bs = std::clamp(block_size_px, 4, 64);
+    for (int32_t by = y0; by < y1; by += bs) {
+        const int32_t by_end = std::min(y1, by + bs);
+        for (int32_t bx = x0; bx < x1; bx += bs) {
+            const int32_t bx_end = std::min(x1, bx + bs);
+            uint64_t sum_b = 0, sum_g = 0, sum_r = 0;
+            uint64_t count = 0;
+            for (int32_t y = by; y < by_end; ++y) {
+                const uint8_t* row = bgra + static_cast<size_t>(y) * static_cast<size_t>(stride_bytes);
+                for (int32_t x = bx; x < bx_end; ++x) {
+                    const uint8_t* p = row + static_cast<size_t>(x) * 4u;
+                    sum_b += p[0];
+                    sum_g += p[1];
+                    sum_r += p[2];
+                    ++count;
+                }
+            }
+            if (count == 0) continue;
+            const uint8_t avg_b = static_cast<uint8_t>(sum_b / count);
+            const uint8_t avg_g = static_cast<uint8_t>(sum_g / count);
+            const uint8_t avg_r = static_cast<uint8_t>(sum_r / count);
+            for (int32_t y = by; y < by_end; ++y) {
+                uint8_t* row = bgra + static_cast<size_t>(y) * static_cast<size_t>(stride_bytes);
+                for (int32_t x = bx; x < bx_end; ++x) {
+                    uint8_t* p = row + static_cast<size_t>(x) * 4u;
+                    p[0] = avg_b;
+                    p[1] = avg_g;
+                    p[2] = avg_r;
+                    p[3] = 255u;
+                }
+            }
+        }
+    }
+}
+
+void ApplyRedactRectToBgra(
+    uint8_t* bgra,
+    int32_t width,
+    int32_t height,
+    int32_t stride_bytes,
+    AnnotationPoint start,
+    AnnotationPoint end,
+    AnnotationColor color) noexcept {
+    if (bgra == nullptr || width <= 0 || height <= 0 || stride_bytes < width * 4) return;
+    const int32_t x0 = std::clamp(static_cast<int32_t>(std::floor(std::min(start.x, end.x))), 0, width);
+    const int32_t y0 = std::clamp(static_cast<int32_t>(std::floor(std::min(start.y, end.y))), 0, height);
+    const int32_t x1 = std::clamp(static_cast<int32_t>(std::ceil(std::max(start.x, end.x))), 0, width);
+    const int32_t y1 = std::clamp(static_cast<int32_t>(std::ceil(std::max(start.y, end.y))), 0, height);
+    if (x1 <= x0 || y1 <= y0) return;
+
+    for (int32_t y = y0; y < y1; ++y) {
+        uint8_t* row = bgra + static_cast<size_t>(y) * static_cast<size_t>(stride_bytes);
+        for (int32_t x = x0; x < x1; ++x) {
+            uint8_t* p = row + static_cast<size_t>(x) * 4u;
+            p[0] = color.b;
+            p[1] = color.g;
+            p[2] = color.r;
+            p[3] = 255u;
+        }
+    }
+}
+
 std::vector<AnnotationPoint> ComputeTaperedArrowPolygon(
     AnnotationPoint start,
     AnnotationPoint end,
@@ -94,6 +179,8 @@ bool AnnotationDocument::CommitDraft() {
     bool valid = false;
     switch (draft_.tool) {
         case AnnotationTool::kRect:
+        case AnnotationTool::kMosaic:
+        case AnnotationTool::kRedact:
             valid = (std::fabs(draft_.end.x - draft_.start.x) >= 3.0f ||
                      std::fabs(draft_.end.y - draft_.start.y) >= 3.0f);
             break;

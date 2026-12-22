@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 
 project(
     LivePin
-    VERSION 1.3.2
+    VERSION 1.4.0
     DESCRIPTION "High-Performance Native Dynamic Screen Productivity Utility for Windows"
     LANGUAGES C CXX
 )
@@ -155,6 +155,7 @@ target_link_libraries(
         dwmapi
         ole32
         windowscodecs
+        comdlg32
         uuid
         user32
         gdi32
@@ -234,6 +235,7 @@ target_link_libraries(
         dwmapi
         ole32
         windowscodecs
+        comdlg32
         uuid
         user32
         gdi32

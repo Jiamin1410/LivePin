@@ -1,7 +1,10 @@
 #include "livepin/sticky/live_sticky_window.h"
 
+#include <commdlg.h>
+
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <vector>
 
@@ -115,6 +118,67 @@ void LiveStickyWindow::RenderSingleAnnotation(
                 rt->DrawText(wtxt.c_str(), static_cast<UINT32>(wtxt.size()), fmt.Get(), sr, shadow.Get());
             }
             rt->DrawText(wtxt.c_str(), static_cast<UINT32>(wtxt.size()), fmt.Get(), tr, brush.Get());
+            break;
+        }
+
+        case AnnotationTool::kMosaic: {
+            if (image_bgra_.empty() || img_w_ <= 0 || img_h_ <= 0) break;
+            const int32_t ix0 = std::clamp(static_cast<int32_t>(std::floor(std::min(item.start.x, item.end.x))), 0, img_w_);
+            const int32_t iy0 = std::clamp(static_cast<int32_t>(std::floor(std::min(item.start.y, item.end.y))), 0, img_h_);
+            const int32_t ix1 = std::clamp(static_cast<int32_t>(std::ceil(std::max(item.start.x, item.end.x))), 0, img_w_);
+            const int32_t iy1 = std::clamp(static_cast<int32_t>(std::ceil(std::max(item.start.y, item.end.y))), 0, img_h_);
+            if (ix1 <= ix0 || iy1 <= iy0) break;
+
+            int32_t bs = std::clamp(static_cast<int32_t>(std::lround(item.stroke_width)), 4, 64);
+            while (static_cast<int64_t>((ix1 - ix0 + bs - 1) / bs) *
+                   static_cast<int64_t>((iy1 - iy0 + bs - 1) / bs) > 3600 && bs < 64) {
+                bs *= 2;
+            }
+            const int32_t stride = img_w_ * 4;
+            for (int32_t by = iy0; by < iy1; by += bs) {
+                const int32_t by_end = std::min(iy1, by + bs);
+                for (int32_t bx = ix0; bx < ix1; bx += bs) {
+                    const int32_t bx_end = std::min(ix1, bx + bs);
+                    uint64_t sum_b = 0, sum_g = 0, sum_r = 0, cnt = 0;
+                    for (int32_t y = by; y < by_end; ++y) {
+                        const uint8_t* row = image_bgra_.data() + static_cast<size_t>(y) * static_cast<size_t>(stride);
+                        for (int32_t x = bx; x < bx_end; ++x) {
+                            const uint8_t* p = row + static_cast<size_t>(x) * 4u;
+                            sum_b += p[0];
+                            sum_g += p[1];
+                            sum_r += p[2];
+                            ++cnt;
+                        }
+                    }
+                    if (cnt == 0) continue;
+                    brush->SetColor(D2D1::ColorF(
+                        static_cast<float>(sum_r / cnt) / 255.0f,
+                        static_cast<float>(sum_g / cnt) / 255.0f,
+                        static_cast<float>(sum_b / cnt) / 255.0f,
+                        1.0f));
+                    rt->FillRectangle(
+                        D2D1::RectF(
+                            img_rc.left + static_cast<float>(bx) * sx,
+                            img_rc.top + static_cast<float>(by) * sy,
+                            img_rc.left + static_cast<float>(bx_end) * sx,
+                            img_rc.top + static_cast<float>(by_end) * sy),
+                        brush.Get());
+                }
+            }
+            break;
+        }
+
+        case AnnotationTool::kRedact: {
+            const float x0 = img_rc.left + std::min(item.start.x, item.end.x) * sx;
+            const float y0 = img_rc.top + std::min(item.start.y, item.end.y) * sy;
+            const float x1 = img_rc.left + std::max(item.start.x, item.end.x) * sx;
+            const float y1 = img_rc.top + std::max(item.start.y, item.end.y) * sy;
+            brush->SetColor(D2D1::ColorF(
+                static_cast<float>(item.color.r) / 255.0f,
+                static_cast<float>(item.color.g) / 255.0f,
+                static_cast<float>(item.color.b) / 255.0f,
+                1.0f));
+            rt->FillRectangle(D2D1::RectF(x0, y0, x1, y1), brush.Get());
             break;
         }
 
@@ -265,18 +329,16 @@ void LiveStickyWindow::CancelInlineTextInput() noexcept {
     Render();
 }
 
-void LiveStickyWindow::CopyAnnotatedImageToClipboard() noexcept {
+bool LiveStickyWindow::BakeAnnotatedImageBgra(std::vector<uint8_t>* out_bgra) noexcept {
     CommitInlineTextInput();
-    if (img_w_ <= 0 || img_h_ <= 0 || image_bgra_.empty()) return;
+    if (out_bgra == nullptr || img_w_ <= 0 || img_h_ <= 0 || image_bgra_.empty()) return false;
 
     if (annotations_.Empty() || d2d_shared_ == nullptr || d2d_shared_->D2dFactory() == nullptr) {
-        if (WriteStickyImageToClipboard(hwnd_.Get(), image_bgra_.data(), img_w_, img_h_, img_w_ * 4).ok()) {
-            ShowBannerStatus(L"\u2713 \u5DF2\u590D\u5236\u622A\u56FE\u5230\u526A\u8D34\u677F");
-        }
-        return;
+        *out_bgra = image_bgra_;
+        return true;
     }
 
-    // Bake vector annotations onto a 1:1 top-down DIB via ID2D1DCRenderTarget
+    // Bake all annotations (including irreversible mosaic & opaque redaction) onto a 1:1 top-down DIB
     BITMAPINFO bmi{};
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     bmi.bmiHeader.biWidth = img_w_;
@@ -289,10 +351,11 @@ void LiveStickyWindow::CopyAnnotatedImageToClipboard() noexcept {
     UniqueMemoryDc dc(::CreateCompatibleDC(nullptr));
     UniqueBitmap dib(::CreateDIBSection(dc.Get(), &bmi, DIB_RGB_COLORS, &bits, nullptr, 0));
     if (!dc.IsValid() || !dib.IsValid() || bits == nullptr) {
-        return;
+        return false;
     }
     HGDIOBJ old_bmp = ::SelectObject(dc.Get(), dib.Get());
 
+    bool rendered = false;
     D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
         D2D1_RENDER_TARGET_TYPE_SOFTWARE,
         D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE),
@@ -311,14 +374,63 @@ void LiveStickyWindow::CopyAnnotatedImageToClipboard() noexcept {
             dc_rt->BeginDraw();
             dc_rt->DrawBitmap(bmp.Get(), full, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
             RenderAnnotationsLayer(dc_rt.Get(), full);
-            (void)dc_rt->EndDraw();
+            rendered = SUCCEEDED(dc_rt->EndDraw());
         }
     }
     ::GdiFlush();
-    if (WriteStickyImageToClipboard(hwnd_.Get(), static_cast<const uint8_t*>(bits), img_w_, img_h_, img_w_ * 4).ok()) {
-        ShowBannerStatus(L"\u2713 \u5DF2\u590D\u5236\u5E26\u6807\u6CE8\u622A\u56FE\u5230\u526A\u8D34\u677F");
+    if (rendered) {
+        const size_t total_bytes = static_cast<size_t>(img_w_) * static_cast<size_t>(img_h_) * 4u;
+        out_bgra->resize(total_bytes);
+        std::memcpy(out_bgra->data(), bits, total_bytes);
     }
     ::SelectObject(dc.Get(), old_bmp);
+    return rendered;
+}
+
+void LiveStickyWindow::CopyAnnotatedImageToClipboard() noexcept {
+    std::vector<uint8_t> baked;
+    if (!BakeAnnotatedImageBgra(&baked)) return;
+    if (WriteStickyImageToClipboard(hwnd_.Get(), baked.data(), img_w_, img_h_, img_w_ * 4).ok()) {
+        ShowBannerStatus(annotations_.Empty()
+            ? L"\u2713 \u5DF2\u590D\u5236\u622A\u56FE\u5230\u526A\u8D34\u677F"
+            : L"\u2713 \u5DF2\u590D\u5236\u5E26\u6807\u6CE8\u622A\u56FE\u5230\u526A\u8D34\u677F");
+    }
+}
+
+void LiveStickyWindow::SaveAnnotatedImageToPngFile() noexcept {
+    std::vector<uint8_t> baked;
+    if (!BakeAnnotatedImageBgra(&baked)) return;
+
+    SYSTEMTIME st{};
+    ::GetLocalTime(&st);
+    wchar_t file_buf[MAX_PATH]{};
+    std::swprintf(
+        file_buf,
+        MAX_PATH,
+        L"LivePin_%04u%02u%02u_%02u%02u%02u.png",
+        static_cast<unsigned>(st.wYear),
+        static_cast<unsigned>(st.wMonth),
+        static_cast<unsigned>(st.wDay),
+        static_cast<unsigned>(st.wHour),
+        static_cast<unsigned>(st.wMinute),
+        static_cast<unsigned>(st.wSecond));
+
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = hwnd_.Get();
+    ofn.lpstrFilter = L"PNG \u56FE\u7247 (*.png)\0*.png\0\u6240\u6709\u6587\u4EF6 (*.*)\0*.*\0";
+    ofn.lpstrFile = file_buf;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrDefExt = L"png";
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (::GetSaveFileNameW(&ofn)) {
+        const Status save_st = SaveBgraImageToPngFile(file_buf, baked.data(), img_w_, img_h_, img_w_ * 4);
+        if (save_st.ok()) {
+            ShowBannerStatus(L"\u2713 \u5DF2\u4FDD\u5B58 PNG \u56FE\u7247");
+        } else {
+            ShowBannerStatus(Utf8ToWideLossy(save_st.message), 2800);
+        }
+    }
 }
 
 }  // namespace livepin

@@ -217,6 +217,56 @@ void TestVectorAnnotationModelAndUndoRedo() {
     LP_EXPECT_TRUE(doc.Redo());
     LP_EXPECT_EQ(doc.Items().size(), static_cast<size_t>(2));
     LP_EXPECT_EQ(doc.Items()[1].text, std::string("重点标注"));
+
+    // 4. Mosaic & Opaque Redact annotations + deterministic pixel baking tests
+    livepin::AnnotationItem mosaic{};
+    mosaic.tool = livepin::AnnotationTool::kMosaic;
+    mosaic.start = {8.0f, 8.0f};
+    mosaic.end = {24.0f, 24.0f};
+    mosaic.stroke_width = static_cast<float>(livepin::MosaicBlockSizeForPreset(0));  // 8px block
+    doc.BeginDraft(mosaic);
+    LP_EXPECT_TRUE(doc.CommitDraft());
+
+    livepin::AnnotationItem redact{};
+    redact.tool = livepin::AnnotationTool::kRedact;
+    redact.color = livepin::AnnotationColor{17, 24, 39, 255};
+    redact.start = {0.0f, 0.0f};
+    redact.end = {8.0f, 8.0f};
+    doc.BeginDraft(redact);
+    LP_EXPECT_TRUE(doc.CommitDraft());
+    LP_EXPECT_EQ(doc.Items().size(), static_cast<size_t>(4));
+    LP_EXPECT_TRUE(doc.Undo());
+    LP_EXPECT_EQ(doc.Items().size(), static_cast<size_t>(3));
+    LP_EXPECT_TRUE(doc.Redo());
+
+    // Build 32x32 checkerboard BGRA image (alternating 0 and 200 -> average = 100)
+    const int32_t W = 32, H = 32;
+    std::vector<uint8_t> buf(static_cast<size_t>(W) * static_cast<size_t>(H) * 4u, 0u);
+    for (int32_t y = 0; y < H; ++y) {
+        for (int32_t x = 0; x < W; ++x) {
+            const uint8_t v = (((x + y) & 1) == 0) ? 0u : 200u;
+            uint8_t* p = &buf[(static_cast<size_t>(y) * static_cast<size_t>(W) + static_cast<size_t>(x)) * 4u];
+            p[0] = v; p[1] = v; p[2] = v; p[3] = 255u;
+        }
+    }
+    livepin::ApplyMosaicRectToBgra(buf.data(), W, H, W * 4, {8.0f, 8.0f}, {24.0f, 24.0f}, 8);
+    // Inside [8..24) x [8..24), every pixel must be uniformly averaged to 100
+    const uint8_t* m0 = &buf[(10u * 32u + 10u) * 4u];
+    const uint8_t* m1 = &buf[(10u * 32u + 11u) * 4u];
+    LP_EXPECT_EQ(m0[0], static_cast<uint8_t>(100));
+    LP_EXPECT_EQ(m1[0], static_cast<uint8_t>(100));
+    LP_EXPECT_EQ(m0[3], static_cast<uint8_t>(255));
+    // Outside mosaic rect remains original checkerboard (0 vs 200)
+    LP_EXPECT_EQ(buf[(2u * 32u + 2u) * 4u], static_cast<uint8_t>(0));
+    LP_EXPECT_EQ(buf[(2u * 32u + 3u) * 4u], static_cast<uint8_t>(200));
+
+    // Opaque redaction replaces [0..8) x [0..8) with exact RGB(17, 24, 39)
+    livepin::ApplyRedactRectToBgra(buf.data(), W, H, W * 4, {0.0f, 0.0f}, {8.0f, 8.0f}, {17, 24, 39, 255});
+    const uint8_t* r0 = &buf[(3u * 32u + 4u) * 4u];
+    LP_EXPECT_EQ(r0[0], static_cast<uint8_t>(39));   // B
+    LP_EXPECT_EQ(r0[1], static_cast<uint8_t>(24));   // G
+    LP_EXPECT_EQ(r0[2], static_cast<uint8_t>(17));   // R
+    LP_EXPECT_EQ(r0[3], static_cast<uint8_t>(255));  // A
 }
 
 }  // namespace

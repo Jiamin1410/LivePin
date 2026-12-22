@@ -220,19 +220,23 @@ FloatingToolbarLayout ComputeFloatingToolbarLayout(
     const int32_t margin_y = ScaleMetric(10, dpi_scale);
     const int32_t margin_edge = ScaleMetric(8, dpi_scale);
 
-    const std::array<int32_t, 4> btn_widths = {
-        ScaleMetric(96, dpi_scale),   // [画中画置顶]
-        ScaleMetric(96, dpi_scale),   // [极速录 GIF]
-        ScaleMetric(96, dpi_scale),   // [活贴纸截图]
-        ScaleMetric(64, dpi_scale)};  // [取消]
+    const std::array<int32_t, 6> btn_widths = {
+        ScaleMetric(80, dpi_scale),   // [画中画]
+        ScaleMetric(80, dpi_scale),   // [录 GIF]
+        ScaleMetric(72, dpi_scale),   // [置顶]
+        ScaleMetric(72, dpi_scale),   // [保存]
+        ScaleMetric(72, dpi_scale),   // [复制]
+        ScaleMetric(58, dpi_scale)};  // [取消]
 
-    const std::array<SelectorAction, 4> actions = {
+    const std::array<SelectorAction, 6> actions = {
         SelectorAction::kConfirmLivePip,
         SelectorAction::kConfirmInstantGif,
         SelectorAction::kConfirmLiveSticky,
+        SelectorAction::kConfirmSaveImage,
+        SelectorAction::kConfirmCopyImage,
         SelectorAction::kCancel};
 
-    int32_t total_w = pad * 2 + gap * 3;
+    int32_t total_w = pad * 2 + gap * static_cast<int32_t>(FloatingToolbarLayout::kButtonCount - 1u);
     for (int32_t w : btn_widths) {
         total_w += w;
     }

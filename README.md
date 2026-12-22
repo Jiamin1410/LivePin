@@ -18,9 +18,9 @@
 
 ![Screenshot, Annotation and Offline OCR](docs/images/feature-screenshot.png)
 
-- **常用标注**：支持画框、箭头、画笔、打字（支持中文输入法），提供 6 种常用颜色与 3 档粗细，支持 `Ctrl + Z` / `Ctrl + Y` 撤销与重做。
+- **常用标注与隐私打码**：支持画框、箭头、画笔、打字（支持中文输入法）、**马赛克**与**纯色遮挡**，提供 6 种常用颜色与 3 档粗细/块度，支持 `Ctrl + Z` / `Ctrl + Y` 撤销与重做，复制或保存时不可逆烘焙进图像。
 - **离线提取文字**：点击工具栏第一个识字图标，即可像网页一样直接在截图上划选并复制文字。默认优先加载本地 `PP-OCRv4` 离线模型（仅在点击识字时按需加载，关闭贴纸自动释放内存），未安装模型时自动回退至 Windows 系统自带离线 OCR，**全程本地运行，不上传图片**。
-- **便捷交互**：滚轮平滑缩放（无闪烁）、`Ctrl + 滚轮` 调透明度、边缘自动吸附；窄图工具栏会自动换行展开，所有图标一步点击可达。`Ctrl + C` 在选中文字时复制文字，未选文字时直接复制合成标注后的截图。
+- **便捷交互**：框选界面可直接按 `Ctrl + C` 复制选区或 `Ctrl + S` 保存 PNG，也可置顶为贴纸；贴纸支持滚轮无闪烁缩放、`Ctrl + 滚轮` 调透明度、边缘自动吸附与鼠标移出工具栏自动淡化。`Ctrl + C` 在选中文字时复制文字，未选文字时复制合成标注后的截图；`Ctrl + S` 导出带标注 PNG。
 
 **典型场景**：
 - 截下报错日志、银行卡号、收件信息或 PDF 段落，直接划选复制文字粘贴到别处。
@@ -80,7 +80,7 @@
 
 | 默认快捷键 | 功能 | 说明 |
 | :--- | :--- | :--- |
-| `Ctrl + Shift + A` | 智能框选 | 悬停自动吸附窗口，框选后通过底部图标选择「画中画 / 录 GIF / 截图」 |
+| `Ctrl + Shift + A` | 智能框选 | 悬停自动吸附窗口，框选后一键选择「画中画 / 录 GIF / 置顶 / 保存 / 复制」（`Ctrl+C` 复制、`Ctrl+S` 保存、`C` 取色） |
 | `Alt + 1` | 截图 | 框选后直接生成置顶贴纸，支持标注与离线提取文字 |
 | `Alt + 2` | 局部画中画 | 框选窗口局部并实时置顶显示 |
 | `Alt + 3` | 录 GIF | 框选区域录制动图，停止后自动写入剪贴板 |
@@ -102,11 +102,11 @@
 # 编译 Debug 与 Release（零警告门禁）并运行全部 14 项 CTest 自动化测试
 powershell -ExecutionPolicy Bypass -File .\tools\build.ps1 -Config All
 
-# 打包极简便携版（输出至 dist\）
-powershell -ExecutionPolicy Bypass -File .\tools\package.ps1 -Version 1.3.1
+# 打包极简便携版（自动读取 CMakeLists.txt 版本号，输出至 dist\）
+powershell -ExecutionPolicy Bypass -File .\tools\package.ps1
 
 # 打包内置 PP-OCRv4 离线模型的完整版
-powershell -ExecutionPolicy Bypass -File .\tools\package.ps1 -Version 1.3.1 -IncludeOcrModels
+powershell -ExecutionPolicy Bypass -File .\tools\package.ps1 -IncludeOcrModels
 ```
 
 更新记录详见 [CHANGELOG.md](CHANGELOG.md)。

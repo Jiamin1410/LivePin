@@ -28,13 +28,17 @@ D2D1_COLOR_F MakeByteColor(uint8_t r, uint8_t g, uint8_t b, float a = 1.0f) noex
 const wchar_t* ToolbarButtonLabel(SelectorAction action) noexcept {
     switch (action) {
         case SelectorAction::kConfirmLivePip:
-            return L"画中画";
+            return L"\u753B\u4E2D\u753B";
         case SelectorAction::kConfirmInstantGif:
-            return L"录 GIF";
+            return L"\u5F55 GIF";
         case SelectorAction::kConfirmLiveSticky:
-            return L"截图";
+            return L"\u7F6E\u9876";
+        case SelectorAction::kConfirmSaveImage:
+            return L"\u4FDD\u5B58";
+        case SelectorAction::kConfirmCopyImage:
+            return L"\u590D\u5236";
         case SelectorAction::kCancel:
-            return L"取消";
+            return L"\u53D6\u6D88";
         default:
             return L"";
     }
@@ -77,6 +81,22 @@ void DrawSelectorActionIcon(
             rt->DrawLine(D2D1::Point2F(cx + u - c, cy + u), D2D1::Point2F(cx + u, cy + u), brush, sw);
             rt->DrawLine(D2D1::Point2F(cx + u, cy + u), D2D1::Point2F(cx + u, cy + u - c), brush, sw);
             rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), u * 0.34f, u * 0.34f), brush, sw);
+            break;
+        }
+        case SelectorAction::kConfirmSaveImage: {
+            // Downward arrow into tray (Save PNG icon)
+            rt->DrawLine(D2D1::Point2F(cx, cy - u * 0.85f), D2D1::Point2F(cx, cy + u * 0.30f), brush, sw);
+            rt->DrawLine(D2D1::Point2F(cx - u * 0.45f, cy - u * 0.12f), D2D1::Point2F(cx, cy + u * 0.35f), brush, sw);
+            rt->DrawLine(D2D1::Point2F(cx + u * 0.45f, cy - u * 0.12f), D2D1::Point2F(cx, cy + u * 0.35f), brush, sw);
+            rt->DrawLine(D2D1::Point2F(cx - u * 0.85f, cy + u * 0.45f), D2D1::Point2F(cx - u * 0.85f, cy + u * 0.82f), brush, sw);
+            rt->DrawLine(D2D1::Point2F(cx - u * 0.85f, cy + u * 0.82f), D2D1::Point2F(cx + u * 0.85f, cy + u * 0.82f), brush, sw);
+            rt->DrawLine(D2D1::Point2F(cx + u * 0.85f, cy + u * 0.45f), D2D1::Point2F(cx + u * 0.85f, cy + u * 0.82f), brush, sw);
+            break;
+        }
+        case SelectorAction::kConfirmCopyImage: {
+            // Overlapping sheets (Copy to Clipboard icon)
+            rt->DrawRectangle(D2D1::RectF(cx - u * 0.78f, cy - u * 0.82f, cx + u * 0.30f, cy + u * 0.32f), brush, sw * 0.9f);
+            rt->DrawRectangle(D2D1::RectF(cx - u * 0.28f, cy - u * 0.32f, cx + u * 0.80f, cy + u * 0.82f), brush, sw);
             break;
         }
         case SelectorAction::kCancel: {
@@ -371,6 +391,9 @@ void RegionSelectorOverlay::RenderFloatingToolbar(
             } else {
                 brush_->SetColor(MakeByteColor(37, 99, 235, 0.96f));  // Restrained Cobalt Blue #2563EB
             }
+            render_target_->FillRoundedRectangle(brr, brush_.Get());
+        } else if (btn.action == SelectorAction::kConfirmCopyImage) {
+            brush_->SetColor(MakeByteColor(29, 78, 216, 0.82f));  // Subtle primary CTA for 1-click Copy
             render_target_->FillRoundedRectangle(brr, brush_.Get());
         } else {
             brush_->SetColor(MakeColor(1.0f, 1.0f, 1.0f, 0.06f));

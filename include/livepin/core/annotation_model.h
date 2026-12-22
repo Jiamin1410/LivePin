@@ -13,7 +13,9 @@ enum class AnnotationTool : uint8_t {
     kRect = 1,
     kArrow = 2,
     kBrush = 3,
-    kText = 4
+    kText = 4,
+    kMosaic = 5,
+    kRedact = 6
 };
 
 struct AnnotationPoint {
@@ -49,9 +51,29 @@ inline constexpr std::array<AnnotationColor, 6> kAnnotationPalette = {{
     {17, 24, 39, 255}     // Black
 }};
 
-// Returns 3 preset stroke widths (thin / medium / thick) and corresponding text font sizes.
+// Returns 3 preset stroke widths (thin / medium / thick), text font sizes, and mosaic block sizes.
 float AnnotationStrokeForPreset(int preset_index) noexcept;
 float AnnotationFontSizeForPreset(int preset_index) noexcept;
+int32_t MosaicBlockSizeForPreset(int preset_index) noexcept;
+
+// Pure irreversible pixelation & solid opaque redaction filters operating on top-down 32-bit BGRA buffers.
+void ApplyMosaicRectToBgra(
+    uint8_t* bgra,
+    int32_t width,
+    int32_t height,
+    int32_t stride_bytes,
+    AnnotationPoint start,
+    AnnotationPoint end,
+    int32_t block_size_px) noexcept;
+
+void ApplyRedactRectToBgra(
+    uint8_t* bgra,
+    int32_t width,
+    int32_t height,
+    int32_t stride_bytes,
+    AnnotationPoint start,
+    AnnotationPoint end,
+    AnnotationColor color) noexcept;
 
 // Computes a 7-vertex tapered vector arrow polygon (tail -> shaft -> head -> tip -> head -> shaft -> tail)
 // in image-space coordinates. Returns empty vector if start and end are too close (< 4 px).

@@ -77,9 +77,12 @@ private:
         kAnnotArrow = 3,
         kAnnotBrush = 4,
         kAnnotText = 5,
-        kAnnotUndo = 6,
-        kCopyAction = 7,
-        kClose = 8,
+        kAnnotMosaic = 6,
+        kAnnotRedact = 7,
+        kAnnotUndo = 8,
+        kCopyAction = 9,
+        kSaveAction = 10,
+        kClose = 11,
         kColor0 = 20,
         kColor1 = 21,
         kColor2 = 22,
@@ -130,7 +133,9 @@ private:
     void BeginInlineTextInput(float img_x, float img_y) noexcept;
     void CommitInlineTextInput() noexcept;
     void CancelInlineTextInput() noexcept;
+    bool BakeAnnotatedImageBgra(std::vector<uint8_t>* out_bgra) noexcept;
     void CopyAnnotatedImageToClipboard() noexcept;
+    void SaveAnnotatedImageToPngFile() noexcept;
 
     // Async OCR worker & actions (live_sticky_actions.cpp)
     void TriggerTextExtraction() noexcept;
@@ -188,6 +193,7 @@ private:
     bool selecting_text_ = false;
     bool live_text_active_ = false;
     bool drawing_annotation_ = false;
+    bool mouse_inside_ = false;
     ToolbarBtn hover_btn_ = ToolbarBtn::kNone;
     std::vector<ToolbarHit> toolbar_hits_;
 

@@ -18,9 +18,9 @@ Selecting a region creates a borderless always-on-top sticky window so you can r
 
 ![Screenshot, Annotation and Offline OCR](docs/images/feature-screenshot.png)
 
-- **Vector Annotations**: Rectangle, tapered arrow, freehand brush, and inline text (with native IME support), paired with 6 colors, 3 stroke widths, and `Ctrl + Z` / `Ctrl + Y` undo/redo.
+- **Annotations & Privacy Redaction**: Rectangle, tapered arrow, freehand brush, inline text (with native IME support), **mosaic pixelation**, and **opaque redaction bars**, paired with 6 colors, 3 stroke/block presets, `Ctrl + Z` / `Ctrl + Y` undo/redo, and irreversible pixel baking on copy/save.
 - **Offline Text Extraction**: Click the OCR icon to highlight and copy text directly on the screenshot. Uses lazy-loaded local `PP-OCRv4` models via ONNX Runtime when installed (unloaded automatically when sticky windows close), and falls back to built-in Windows Offline OCR otherwise. **No images are ever uploaded.**
-- **Clean Interaction**: Flicker-free scroll-wheel zoom, `Ctrl + wheel` opacity, edge snapping, and an auto-wrapping icon bar that keeps every tool one click away even on narrow captures. `Ctrl + C` copies selected text when active, or copies the screenshot with annotations baked in.
+- **Clean Interaction**: Press `Ctrl + C` to copy or `Ctrl + S` to save PNG directly from selection, or pin as a sticky card with flicker-free scroll-wheel zoom, `Ctrl + wheel` opacity, edge snapping, and auto-dimming toolbar on mouse leave. `Ctrl + C` copies selected text or the baked annotated image; `Ctrl + S` saves annotated PNG.
 
 **Common use cases**:
 - Grabbing error messages, account numbers, shipping details, or PDF snippets and copying text straight out of the image.
@@ -80,7 +80,7 @@ After launching `LivePin.exe`, it sits quietly in the system tray. Right-click t
 
 | Shortcut | Action | Description |
 | :--- | :--- | :--- |
-| `Ctrl + Shift + A` | Region Selector | Auto-snaps to visible windows; pick PiP, GIF, or Screenshot from the floating bar |
+| `Ctrl + Shift + A` | Region Selector | Auto-snaps to visible windows; 1-click PiP, GIF, Pin, Save (`Ctrl+S`), Copy (`Ctrl+C`), or press `C` to pick pixel HEX |
 | `Alt + 1` | Screenshot | Pin the selected region for annotation and offline text extraction |
 | `Alt + 2` | Live PiP | Pin a live region of a window on top |
 | `Alt + 3` | Record GIF | Record a region and copy the resulting GIF to the clipboard |
@@ -102,11 +102,11 @@ Requirements: Windows 10/11 x64, CMake 3.24+, MinGW-w64 GCC (C11 / C++17).
 # Build Debug & Release (zero-warning gate) and run all 14 CTest suites
 powershell -ExecutionPolicy Bypass -File .\tools\build.ps1 -Config All
 
-# Create portable ZIP (output in dist\)
-powershell -ExecutionPolicy Bypass -File .\tools\package.ps1 -Version 1.3.1
+# Create portable ZIP (auto-reads version from CMakeLists.txt, output in dist\)
+powershell -ExecutionPolicy Bypass -File .\tools\package.ps1
 
 # Create full offline ZIP with bundled PP-OCRv4 models
-powershell -ExecutionPolicy Bypass -File .\tools\package.ps1 -Version 1.3.1 -IncludeOcrModels
+powershell -ExecutionPolicy Bypass -File .\tools\package.ps1 -IncludeOcrModels
 ```
 
 See [CHANGELOG.md](CHANGELOG.md) for the full release history.

@@ -95,6 +95,16 @@ void TestToolbarAndMagnifierObstacleAvoidance() {
         livepin::HitTestFloatingToolbar(
             {tb_mid.buttons[3].bounds.x + 5, tb_mid.buttons[3].bounds.y + 5},
             tb_mid),
+        livepin::SelectorAction::kConfirmSaveImage);
+    LP_EXPECT_EQ(
+        livepin::HitTestFloatingToolbar(
+            {tb_mid.buttons[4].bounds.x + 5, tb_mid.buttons[4].bounds.y + 5},
+            tb_mid),
+        livepin::SelectorAction::kConfirmCopyImage);
+    LP_EXPECT_EQ(
+        livepin::HitTestFloatingToolbar(
+            {tb_mid.buttons[5].bounds.x + 5, tb_mid.buttons[5].bounds.y + 5},
+            tb_mid),
         livepin::SelectorAction::kCancel);
 
     // 2. Bottom-edge selection -> toolbar flips above selection
@@ -167,6 +177,10 @@ void TestSelectorStateMachineFlows() {
     sm.BeginSession(livepin::SelectorEntryIntent::kUnifiedPrompt, desktop, cands, {300, 250});
     sm.OnLeftButtonDown({300, 250}, 1.0f);
     sm.OnLeftButtonUp({300, 250}, false);
+    const auto tb6 = livepin::ComputeFloatingToolbarLayout(sm.ActiveRect(), desktop, 1.0f);
+    LP_EXPECT_EQ(tb6.buttons[3].action, livepin::SelectorAction::kConfirmSaveImage);
+    LP_EXPECT_EQ(tb6.buttons[4].action, livepin::SelectorAction::kConfirmCopyImage);
+    LP_EXPECT_EQ(tb6.buttons[5].action, livepin::SelectorAction::kCancel);
     sm.ConfirmWithAction(livepin::SelectorAction::kConfirmSaveImage);
     LP_EXPECT_EQ(sm.Phase(), livepin::SelectorPhase::kCompleted);
     LP_EXPECT_EQ(sm.Outcome().action, livepin::SelectorAction::kConfirmSaveImage);
