@@ -105,6 +105,8 @@ add_library(
         src/platform/desktop_snapshot.cpp
         src/platform/window_enumerator.cpp
         src/platform/dwm_thumbnail.cpp
+        src/platform/crash_handler.cpp
+        src/platform/autostart.cpp
 )
 target_include_directories(livepin_platform PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(
@@ -115,6 +117,7 @@ target_link_libraries(
         d3d11
         dxgi
         dwmapi
+        advapi32
         user32
         gdi32
 )
@@ -227,6 +230,7 @@ add_executable(
     WIN32
         src/app/hotkey_manager.cpp
         src/app/tray_controller.cpp
+        src/app/settings_window.cpp
         src/app/application.cpp
         src/app/main.cpp
         assets/app.rc
@@ -249,6 +253,7 @@ target_link_libraries(
         livepin_build_flags
         shell32
         comctl32
+        imm32
         gdi32
         user32
 )
@@ -292,4 +297,22 @@ if(LIVEPIN_BUILD_TESTS)
     livepin_add_test(test_sticky_core tests/test_sticky_core.cpp)
     livepin_add_test(test_sticky_runtime tests/test_sticky_runtime.cpp)
     livepin_add_test(test_ocr_accuracy tests/test_ocr_accuracy.cpp)
+
+    add_executable(test_m5_hardening tests/test_m5_hardening.cpp src/app/settings_window.cpp)
+    target_include_directories(
+        test_m5_hardening
+        PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/include
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests
+    )
+    target_link_libraries(
+        test_m5_hardening
+        PRIVATE
+            livepin_platform
+            livepin_core
+            livepin_build_flags
+            comctl32
+            imm32
+    )
+    add_test(NAME test_m5_hardening COMMAND test_m5_hardening)
 endif()

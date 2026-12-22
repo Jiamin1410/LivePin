@@ -1,0 +1,67 @@
+# Changelog — LivePin
+
+All notable changes to **Project 001 (`LivePin`)** are documented in this file.
+
+---
+
+## [1.0.0] — 2026-12-22 (Milestone M5: Hardening, Settings Center & Release)
+
+### Added
+- **Native DPI-Aware Settings Center** (`SettingsWindow`): accessible directly from the system tray menu (`设置中心...`) with live hotkey validation, GIF FPS / max file size / cursor & click ripple controls, 1-click translation presets (`OpenAI`, `DeepSeek`, `Local Ollama`) with masked API Key toggle, Windows autostart checkbox, PiP defaults, and log level selection. All changes persist atomically to `config.json` and apply immediately without restart.
+- **Process Crash Protection (`MiniDump`)**: dynamically loads `dbghelp.dll` only upon unhandled SEH exceptions (`0 KB` idle memory) and writes diagnostic `.dmp` files into `%LOCALAPPDATA%\LivePin\crashes\`.
+- **Windows Autostart Manager**: clean `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` registry integration synced with Settings Center.
+- **Portable Release Packaging Script** (`tools/package.ps1`): enforces 100% Release CTest gate before assembling `dist/LivePin-v1.0.0-win64-portable.zip` (and optional `-IncludeOcrModels` bundle) with `SHA256SUMS.txt`.
+- **M5 Hardening Verification Suite** (`test_m5_hardening`): verifies real `MiniDump` (`MDMP` header), isolated registry autostart round-trip, and 10-cycle `SettingsWindow` lifecycle zero-leak (`GDI 9->9 | USER 2->2`, with `ImmAssociateContext` protecting ASCII settings fields from third-party IME handle injection).
+- Embedded `v1.0.0.0` Win32 `VS_VERSION_INFO` metadata in `assets/app.rc`, full user manual (`README.md`), and release notes (`CHANGELOG.md`).
+
+---
+
+## [0.5.3-m4] — 2026-12-22 (Native PP-OCRv4 Deep Learning Engine & 18-Scenario Benchmark)
+
+### Added
+- **Pure C++17 `PP-OCRv4` (`DBNet` + `SVTR_LCNet`) Inference Engine** running on dynamically lazy-loaded `ONNX Runtime C API` (`onnxruntime.dll`, zero OpenCV dependency, `0 MB` idle memory, automatic unload when all sticky windows close).
+- **18-Scenario Desktop OCR Accuracy Benchmark** (`test_ocr_accuracy`): real ClearType rendered desktop scenarios (Explorer sidebar, VS Code Dark+, WeChat green bubble, tight 1px crops, low-contrast light/dark UI, bordered financial tables, 12px status bar, Excel yellow-highlighted bank forms, 14px SimSun documents, invoices/tax IDs, dark JSON/terminal logs) achieving **98.70% average accuracy** (10/18 at 100.0%).
+- Upgraded `tools/download_ocr_models.ps1` to download and SHA-256 verify all 4 `PP-OCRv4` + ONNX Runtime assets.
+
+### Fixed
+- **Narrow Live Sticky Aspect Ratio & Overflow Toolbar** (`v0.5.1-m4`): removed oversized `360 dip` minimum width, enforced 1:1 aspect-ratio-preserving rendering, and added an automatic `⋯` overflow context-menu button on narrow captures.
+- **Built-in Windows Offline OCR Fallback Optimization** (`v0.5.2-m4`): added ClearType-neutral luminance extraction, dark-mode auto-inversion, Mitchell-Netravali upscaling, border padding, and dual-language `zh-Hans-CN` + `en-US` fusion (`70.74% -> 95.49%` on Windows built-in OCR).
+
+---
+
+## [0.5.0-m4] — 2026-12-22 (Milestone M4: Feature 3 — Live Sticky)
+
+### Added
+- Direct2D + DirectWrite interactive floating sticky card (`LiveStickyWindow`) with wheel zoom, `Ctrl+wheel` opacity, drag edge-snapping, multi-instance management (`StickySessionManager`), and compact toolbar.
+- Offline OCR text selection layer (hover `IDC_IBEAM`, character/word drag highlight, `Ctrl+C`/`Ctrl+A`, smart paragraph merging).
+- Bordered and borderless table topological reconstruction (`table_reconstructor.cpp`) with 1-click Excel/Feishu (`HTML <table>` + `TSV`) and Markdown clipboard export.
+- Asynchronous `WinHTTP` translation client (`winhttp_translator.cpp`) supporting OpenAI-compatible APIs and keyless local Ollama, with median border-ring background masking, binary-searched adaptive DirectWrite font fitting, hold-`Space` original peek, and toggleable side bilingual drawer.
+
+---
+
+## [0.4.2-m3] — 2026-12-21 (Milestone M3: Feature 2 — Instant GIF)
+
+### Added
+- Pure C11 incremental GIF89a encoder (`gif_encoder.c`, `gif_quantize.c`, `gif_lzw.c`) with identical-frame merging, dirty sub-rectangle transparency, exact/RGB555 median-cut quantization, and strict transactional `<= max_output_bytes` frame rollback (default `25 MB`).
+- Lock-free SPSC frame ring, DXGI Desktop Duplication + GDI `BitBlt` capturer with cursor & click ripple overlay, `WDA_EXCLUDEFROMCAPTURE` breathing dashed HUD frame & control capsule, and multi-format clipboard injector (`CF_HDROP` + `HTML Format` + `image/gif`) with 20-clip cache rotation.
+
+---
+
+## [0.3.7-m2] — 2026-12-20 (Milestone M2: Feature 1 — Live PiP)
+
+### Added
+- Hardware zero-copy `Live PiP` floating window using `DwmRegisterThumbnail` + `WS_EX_NOREDIRECTIONBITMAP` + `DWMWA_BORDER_COLOR` + inline `WM_WINDOWPOSCHANGED` synchronization (`650/650` 165Hz frames verified `0` flash / `0` desync up to 4× zoom), with screen-sampling fallback, click-through mode, opacity control, and source-window double-click activation.
+
+---
+
+## [0.2.0-m1] — 2026-12-19 (Milestone M1: Unified High-Speed Region Selector)
+
+### Added
+- Sub-15ms Direct2D multi-monitor region selector (`Ctrl+Shift+A`) with Z-Order window snapping, 8 resize handles, 11×11 crosshair pixel magnifier, and 4-button action bar.
+
+---
+
+## [0.1.0-m0] — 2026-12-18 (Milestone M0: Engineering Foundation)
+
+### Added
+- CMake/CTest zero-warning build pipeline (`-Wall -Wextra -Wpedantic -Werror`), `PerMonitorV2` manifest, RAII handle library, structured logger, UTF-8/DPI/JSON config core, system tray controller, and global hotkey manager.

@@ -1,89 +1,79 @@
-# Project 001 — LivePin (下一代高性能动态屏幕效率工具)
+# LivePin — Windows 原生极致性能动态屏幕效率工具
 
-> **极致轻量 · 原生底层驱动 · 零打断交互**  
-> 集 **任意窗口局部画中画 (Live PiP)**、**极速框选录 GIF 直达剪贴板**、**活贴纸截图 (离线 OCR + 表格提取 + 原地翻译)** 于一体的 Windows 原生效率工具。
-
----
-
-## 核心特性 (MVP Scope)
-
-1. **任意窗口“局部画中画”置顶 (`Live PiP`)**
-   - 像 Snipaste 一样快捷键一键框选任意窗口局部，松手即生成 60/120fps 实时刷新的无边框置顶悬浮窗。
-   - 基于 Windows 底层 **DWM Thumbnail API**（GPU 桌面合成器直投），原窗口被遮挡依然实时渲染，**空闲/运行 CPU 占用趋近 0%**。
-   - 支持滚轮无级缩放、`Ctrl + 滚轮` 透明度调节、一键鼠标穿透、双击唤醒源窗口。
-
-2. **极速“框选录 GIF + 自动进剪贴板” (`Instant GIF`)**
-   - 基于 **DXGI Desktop Duplication**（含 GDI 兼容回退）高速采集屏幕局部与鼠标点击波纹。
-   - 纯 C 实现的**帧间脏矩形裁剪 (Delta-Rect) + 高速色彩量化与 LZW 编码器**，录完毫秒级生成超小体积高清 GIF。
-   - **多格式剪贴板并发写入 (`CF_HDROP` + `HTML Format` + `image/gif`)**，录制结束无需保存对话框，直接在微信、飞书、QQ、钉钉、浏览器、资源管理器中 `Ctrl + V` 即可发送动图。
-
-3. **“活贴纸”截图 (`Live Sticky`: OCR + 表格提取 + 翻译一体)**
-   - 贴在屏幕上的不再是死图片，而是由 **Direct2D + DirectWrite** 硬件加速渲染的交互式卡片。
-   - **离线高精度 OCR**：通过 **ONNX Runtime C API** 驱动轻量级 PP-OCRv4 离线模型，支持直接在贴纸图片上划选复制任意文字（类 macOS 实况文本体验）。
-   - **一键表格提取**：自动识别贴纸内表格行列结构，同时向剪贴板写入 Excel/飞书表格原生 `HTML <table>` / TSV 与 Markdown 表格，粘贴即还原。
-   - **原地覆盖翻译**：自动采样文字背景色平滑遮罩原文，并将异步 `WinHTTP` 请求返回的译文自适应字号原位渲染，支持一键切换原文/译文对照。
+**LivePin** 是一款使用纯原生 **C11 / C++17 + Win32 / DWM / Direct2D / DXGI / ONNX Runtime** 打造的超轻量级 Windows 桌面效率工具（绿色便携单文件主程序仅 **~500 KB**，常驻托盘空闲内存 **< 2 MB**，空闲 CPU **0.0%**，全面支持 `PerMonitorV2` 高分屏多显示器）。
 
 ---
 
-## 技术栈概览
+## 核心功能一览
 
-| 层级 | 选型 | 核心理由 |
-| :--- | :--- | :--- |
-| **核心语言** | **C11 / C++17** (C 风格模块化边界 + RAII) | 极致响应速度 (< 10ms 唤起)、超低驻留内存 (< 15MB)、极低功耗 |
-| **构建与测试** | **CMake 4.1 + MinGW-w64 + CTest** | 本机原生就绪，严格开启 `-Wall -Wextra -Werror` 与自动化测试门禁 |
-| **窗口与渲染** | **Win32 API + Direct2D + DirectWrite** | 原生高分屏 Per-Monitor DPI v2 支持，零第三方 GUI 框架体积膨胀 |
-| **实时画中画** | **DWM Thumbnail API (`dwmapi`)** | 系统级 GPU 纹理合成，0% CPU 拷贝开销 |
-| **屏幕采集与 GIF** | **DXGI Desktop Duplication + 纯 C GIF 编码核** | 高帧率低延迟采集，帧间差分大幅压缩办公演示 GIF 体积 |
-| **智能识别与网络** | **ONNX Runtime C API + 原生 `WinHTTP`** | 纯 C ABI 调用离线 OCR/表格模型；系统原生 HTTPS 免 OpenSSL 依赖 |
+### 1. 任意窗口「局部画中画」置顶 (`Live PiP` · 默认快捷键 `Alt+2`)
+- 基于 Windows 底层 **DWM Thumbnail API**（零 CPU 帧拷贝、自动跟随 60/120/165Hz 刷新率），即使源窗口被其他全屏应用遮挡，画中画内容依然实时更新；针对特殊窗口自动回退屏幕区域采样模式。
+- **操作方式**：
+  - **左键拖动**：自由移动，自动磁吸屏幕边缘。
+  - **鼠标滚轮**：25% ～ 400% 无级流畅缩放（`WM_WINDOWPOSCHANGED` 同帧无闪烁同步）。
+  - **`Ctrl + 滚轮`**：调节窗口透明度（30% ～ 100%）。
+  - **右键菜单 / 点击穿透**：支持开启鼠标穿透（不挡底层操作），随时从托盘一键恢复；支持多画中画同时运行。
+  - **左键双击**：立即唤醒并切回源窗口；按 `Esc` 关闭当前画中画。
+
+### 2. 极速「框选录 GIF + 自动进剪贴板」(`Instant GIF` · 默认快捷键 `Alt+3`)
+- **DXGI Desktop Duplication** 硬件桌面采集（含高速 GDI `BitBlt` 自动回退）+ 纯 C11 增量 GIF89a 编码核（全等帧合并、帧间脏矩形透明差分、精确调色板 / RGB555 中位切分量化、LZW 编码）。
+- **严格体积封顶保障**：默认上限 **25 MB**（可在设置中心自定义 `5 ~ 100 MB`），采用事务式帧提交与自动回滚机制，确保生成文件绝不超出体积阈值。
+- **停止即粘贴**：录制结束自动将动图以 `CF_HDROP` + `HTML Format` + `image/gif` 多格式并发写入剪贴板，在微信、飞书、QQ、浏览器中直接 **`Ctrl+V`** 即可发送。
+- 支持自隐身呼吸虚线框（`WDA_EXCLUDEFROMCAPTURE`，录不到边框自身）、录制光标与鼠标点击波纹、以及最近 20 个临时动图自动轮转清理。
+
+### 3. 「活贴纸」截图 (`Live Sticky` · 默认快捷键 `Alt+1`)
+集 **高清置顶贴纸 + 离线高精度识字 + 表格一键还原 + 原地覆盖翻译** 于一体：
+- **双引擎离线 OCR（默认 0 MB 常驻内存）**：
+  - **首选 `PP-OCRv4` 深度学习引擎**（按需动态加载 `onnxruntime.dll`，关闭全部贴纸即自动卸载，18 类真实桌面场景实测平均准确率 **98.7%**，涵盖细宋体、深色代码、黄色高亮表单、12px 状态栏、发票税号等）。
+  - **内置 Windows 离线 OCR 双语引擎回退**：即使未安装模型包，也能开箱即用，自动完成深色反色、无振铃超分与中英双语融合。
+- **底部悬浮工具条（窄图自动折叠为 `⋯` 菜单）**：
+  - **文字**：开启实况文本划选，像网页一样直接在截图上拖动选字并 `Ctrl+C` 复制（`Ctrl+A` 全选）。
+  - **全文**：智能按段落合并换行并复制全部文字。
+  - **Excel / MD**：自动识别有框线与无框线表格拓扑，一键复制为 Excel/飞书原生对齐表格（`HTML <table>` + `TSV`）或标准 Markdown 表格。
+  - **翻译 (`T`)**：异步 `WinHTTP` 对接 OpenAI 兼容 / DeepSeek / 本地免 Key Ollama，自动取样底色遮罩并在原文位置自适应字号覆盖译文；**按住空格键 (`Space`)** 可随时透视对比原文。
+  - **对照**：展开/收起右侧双语原文对照抽屉。
+  - **原图**：复制高清原图到剪贴板。
 
 ---
 
-## 企业级文档索引
+## 快速上手
 
-本项目严格遵循企业级软件研发流程（需求评审 → 架构决策 → 模块设计 → 编码与单测门禁 → 集成验收）：
-
-- [01 - 产品需求规格说明书 (PRD)](docs/01-PRD.md)
-- [02 - 架构决策记录：技术栈选型评估 (ADR-001)](docs/02-ADR-001-Tech-Stack.md)
-- [03 - 系统架构与模块设计说明书 (Architecture)](docs/03-ARCHITECTURE.md)
-- [04 - 企业级研发流程与工程规范 (Engineering Standards)](docs/04-ENGINEERING-STANDARDS.md)
-- [05 - 里程碑路线图与交付标准 (Roadmap)](docs/05-ROADMAP.md)
-- [06 - M0 技术设计说明：工程底座与工具链适配 (M0 Technical Design)](docs/06-M0-TECHNICAL-DESIGN.md)
-- [07 - M1 技术设计说明：统一极速智能框选器 (M1 Technical Design)](docs/07-M1-TECHNICAL-DESIGN.md)
-- [08 - M2 技术设计说明：DWM 局部画中画引擎与黑屏根因修复 (M2 Technical Design)](docs/08-M2-TECHNICAL-DESIGN.md)
-- [Agent 协作与工程上下文规范](AGENTS.md)
+1. 双击运行 `LivePin.exe`，程序静默常驻右下角系统托盘。
+2. 默认全局快捷键（均可在托盘右键 → **「设置中心...」** 自由修改并即时生效）：
+   - `Ctrl+Shift+A`：统一智能框选（支持窗口 Z-Order 自动吸附、11×11 放大镜取色、选后一键选功能）
+   - `Alt+1`：活贴纸截图（OCR / 表格 / 翻译）
+   - `Alt+2`：局部画中画置顶
+   - `Alt+3`：极速框选录 GIF
+3. **启用 `PP-OCRv4` 高精度离线识别（推荐）**：
+   - 若使用的是完整离线版压缩包（含 `models\` 目录），开箱即用无需额外操作。
+   - 若使用的是极简便携版，只需执行一次内置脚本自动拉取官方模型（约 26 MB，保存至 `%LOCALAPPDATA%\LivePin\models`）：
+     ```powershell
+     powershell -ExecutionPolicy Bypass -File .\tools\download_ocr_models.ps1
+     ```
+4. **配置原地翻译**：
+   - 右键托盘图标 → **「设置中心...」** → 在翻译栏一键点击 `OpenAI` / `DeepSeek` / `本地 Ollama` 预设，填入 API Key（本地 Ollama 留空即可），点击 **「保存并应用」** 即刻生效。
 
 ---
 
-## 快速构建与自动化测试
+## 配置文件、日志与崩溃转储
+
+- 配置文件：`%LOCALAPPDATA%\LivePin\config.json`（原子写入，支持图形化设置中心热更新）
+- 运行日志：`%LOCALAPPDATA%\LivePin\logs\livepin.log`
+- 异常转储：`%LOCALAPPDATA%\LivePin\crashes\LivePin_*.dmp`（动态加载 `dbghelp.dll`，仅在极端异常时生成标准 `MiniDump`）
+
+---
+
+## 从源码构建与测试（开发者）
+
+环境要求：Windows 10/11 x64、CMake 3.24+、MinGW-w64 GCC（C11 / C++17）。
 
 ```powershell
-# 一键编译 Debug + Release 双配置（启用 -Wall -Wextra -Wpedantic -Werror）并运行全部 CTest 单测
+# 编译 Debug + Release（-Wall -Wextra -Wpedantic -Werror 零警告）并运行全部 14 项 CTest
 powershell -ExecutionPolicy Bypass -File .\tools\build.ps1 -Config All
 
-# 单独运行 CTest 单元测试门禁
-powershell -ExecutionPolicy Bypass -File .\tools\test.ps1 -Config Release
-```
+# 打包绿色便携发布包（dist\LivePin-v1.0.0-win64-portable.zip + SHA256SUMS.txt）
+powershell -ExecutionPolicy Bypass -File .\tools\package.ps1 -Version 1.0.0
 
----
-
-## 目录结构规划
-
-```text
-D:\001\
-├── AGENTS.md                 # Antigravity 工作区工程上下文与研发铁律
-├── CMakeLists.txt            # 顶层 CMake 构建定义 (M0 阶段建立)
-├── README.md                 # 项目总览
-├── assets/                   # 图标、着色器、离线 ONNX 模型目录
-├── docs/                     # 企业级全生命周期工程文档 (PRD / ADR / 架构 / 规范)
-├── include/                  # 模块对外公开头文件 (清晰的 C/C++ 接口契约)
-├── src/                      # 核心源码目录
-│   ├── app/                  # 进程生命周期、系统托盘、全局热键、配置管理
-│   ├── platform/             # Win32 / DPI / 多格式剪贴板 / WinHTTP 封装
-│   ├── overlay/              # 全局框选器 (窗口智能探测、放大镜、Direct2D 画布)
-│   ├── pip/                  # 功能一：DWM 局部画中画置顶模块
-│   ├── gif/                  # 功能二：DXGI 录屏 + 纯 C 差分量化 GIF 编码器
-│   └── sticky/               # 功能三：活贴纸渲染 + ONNX OCR/表格提取 + 原地翻译
-├── tests/                    # CTest 单元测试与集成测试套件
-├── third_party/              # 轻量单头文件库与 ONNX Runtime C API 头文件
-└── tools/                    # 构建脚本、静态检查与打包发布脚本
+# 打包内含 PP-OCRv4 模型的一体离线版
+powershell -ExecutionPolicy Bypass -File .\tools\package.ps1 -Version 1.0.0 -IncludeOcrModels
 ```

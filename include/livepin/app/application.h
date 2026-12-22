@@ -13,6 +13,7 @@
 #include <string>
 
 #include "livepin/app/hotkey_manager.h"
+#include "livepin/app/settings_window.h"
 #include "livepin/app/tray_controller.h"
 #include "livepin/core/json_config.h"
 #include "livepin/core/status.h"
@@ -60,6 +61,8 @@ private:
     void OnHotkeyTriggered(HotkeyAction action);
     void OnTrayCommand(TrayCommand cmd);
     void OnSelectionCompleted(const SelectionOutcome& outcome);
+    void OpenSettingsWindow();
+    bool ApplyAndSaveConfiguration(const AppConfig& next_config);
     void ReloadConfiguration();
     void OpenConfigurationFolder() const noexcept;
 
@@ -80,6 +83,7 @@ private:
     PipSessionManager pip_manager_;
     GifRecorderController gif_recorder_;
     StickySessionManager sticky_manager_;
+    SettingsWindow settings_window_;
     bool initialized_ = false;
 };
 

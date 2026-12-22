@@ -284,6 +284,7 @@ void TrayController::ShowContextMenu() noexcept {
     }
 
     ::AppendMenuW(menu.Get(), MF_SEPARATOR, 0, nullptr);
+    ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kOpenSettings), L"\u8BBE\u7F6E\u4E2D\u5FC3...");
     ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kReloadConfig), L"重新加载配置文件");
     ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kOpenConfigFolder), L"打开配置与日志目录");
     ::AppendMenuW(menu.Get(), MF_SEPARATOR, 0, nullptr);

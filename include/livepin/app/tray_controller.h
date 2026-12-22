@@ -29,6 +29,7 @@ enum class TrayCommand : uint32_t {
     kCloseAllPips = 2006,
     kStopGifRecording = 2007,
     kCloseAllStickies = 2008,
+    kOpenSettings = 2009,
     kReloadConfig = 2010,
     kOpenConfigFolder = 2011,
     kExitApp = 2099

@@ -7,6 +7,8 @@
 #include <cstdio>
 
 #include "livepin/core/utf8.h"
+#include "livepin/platform/autostart.h"
+#include "livepin/platform/crash_handler.h"
 #include "livepin/platform/logger.h"
 #include "livepin/platform/win32_dpi.h"
 
@@ -190,11 +192,14 @@ Status Application::Initialize(HINSTANCE hinstance, const AppLaunchOptions& opti
         return cfg_st;
     }
 
+    InstallCrashDumpHandler(app_data_dir_ + "\\crashes");
+    config_.start_with_windows = IsWindowsAutostartEnabled();
+
     const auto monitors = EnumerateDisplayMonitors();
     const PhysicalRect virtual_bounds = ComputeVirtualDesktopBounds(monitors.data(), monitors.size());
     LIVEPIN_LOG_INFO(
         "App",
-        "LivePin v0.1.0 starting (monitors=%u, virtual_desktop=%dx%d @ %d,%d)",
+        "LivePin v1.0.0 starting (monitors=%u, virtual_desktop=%dx%d @ %d,%d)",
         static_cast<unsigned>(monitors.size()),
         static_cast<int>(virtual_bounds.width),
         static_cast<int>(virtual_bounds.height),
@@ -308,6 +313,9 @@ int Application::RunMessageLoop() noexcept {
             LIVEPIN_LOG_WIN32("App", "GetMessageW", ::GetLastError());
             return 1;
         }
+        if (settings_window_.IsOpen() && ::IsDialogMessageW(settings_window_.Hwnd(), &msg)) {
+            continue;
+        }
         ::TranslateMessage(&msg);
         ::DispatchMessageW(&msg);
     }
@@ -320,6 +328,7 @@ void Application::Shutdown() noexcept {
     }
     LIVEPIN_LOG_INFO("App", "Shutting down LivePin cleanly");
 
+    settings_window_.Close();
     sticky_manager_.Shutdown();
     gif_recorder_.Shutdown();
     pip_manager_.Shutdown();
@@ -335,6 +344,7 @@ void Application::Shutdown() noexcept {
 
     instance_mutex_.Reset();
     initialized_ = false;
+    UninstallCrashDumpHandler();
     Logger::Instance().Shutdown();
 }
 
@@ -545,6 +555,9 @@ void Application::OnTrayCommand(TrayCommand cmd) {
         case TrayCommand::kCloseAllStickies:
             sticky_manager_.CloseAllSessions();
             break;
+        case TrayCommand::kOpenSettings:
+            OpenSettingsWindow();
+            break;
         case TrayCommand::kReloadConfig:
             ReloadConfiguration();
             break;
@@ -557,6 +570,46 @@ void Application::OnTrayCommand(TrayCommand cmd) {
             }
             break;
     }
+}
+
+void Application::OpenSettingsWindow() {
+    config_.start_with_windows = IsWindowsAutostartEnabled();
+    const Status st = settings_window_.Show(
+        hinstance_,
+        nullptr,
+        config_,
+        [this](const AppConfig& next_cfg) { return ApplyAndSaveConfiguration(next_cfg); });
+    if (!st.ok()) {
+        LIVEPIN_LOG_WARN("App", "Failed to open SettingsWindow: %s", st.message.c_str());
+    }
+}
+
+bool Application::ApplyAndSaveConfiguration(const AppConfig& next_config) {
+    const Status save_st = SaveAppConfigToFileAtomic(config_path_, next_config);
+    if (!save_st.ok()) {
+        LIVEPIN_LOG_WARN("App", "Failed to save config: %s", save_st.message.c_str());
+        ::MessageBoxW(
+            settings_window_.Hwnd(),
+            Utf8ToWideLossy(save_st.message).c_str(),
+            L"LivePin \u4FDD\u5B58\u914D\u7F6E\u5931\u8D25",
+            MB_ICONERROR | MB_OK);
+        return false;
+    }
+
+    config_ = next_config;
+    Logger::Instance().SetMinLevel(ParseLogLevel(config_.log_level));
+    hotkey_manager_.ApplyConfig(config_.hotkeys);
+    tray_controller_.UpdateHotkeyStatus(hotkey_manager_.Entries());
+    sticky_manager_.UpdateTranslationConfig(config_.translation);
+
+    const Status auto_st = SetWindowsAutostartEnabled(config_.start_with_windows);
+    if (!auto_st.ok()) {
+        LIVEPIN_LOG_WARN("App", "Autostart registry sync failed: %s", auto_st.message.c_str());
+    }
+
+    LIVEPIN_LOG_INFO("App", "Settings saved and applied live");
+    tray_controller_.ShowBalloonNotification(L"LivePin \u8BBE\u7F6E\u5DF2\u751F\u6548", L"\u65B0\u7684\u5FEB\u6377\u952E\u4E0E\u53C2\u6570\u5DF2\u4FDD\u5B58\u5E76\u5B9E\u65F6\u5E94\u7528");
+    return true;
 }
 
 void Application::ReloadConfiguration() {
