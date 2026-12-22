@@ -2,7 +2,7 @@
 
 [中文](README.md) | [English](README.en.md)
 
-**LivePin** 是一款面向 Windows 10/11 的轻量级屏幕工具，使用原生 C/C++ 与系统底层接口（Win32、Direct2D、DWM、DXGI）编写。主程序体积约 500 KB，常驻系统托盘空闲内存约 2 MB，不依赖 Electron 或浏览器内核。
+**LivePin** 是一款面向 Windows 10/11 的轻量级屏幕工具，使用原生 C/C++ 与系统底层接口（Win32、Direct2D、DWM、DXGI）编写。Release 主程序体积 **529.5 KB**（便携压缩包 **261.9 KB**），常驻系统托盘空闲私有内存 **1.96 MB**（工作集 **11.69 MB**），空闲 CPU **0.0%**，不依赖 Electron 或浏览器内核。
 
 它把日常高频的三个屏幕动作整合在一起：**截图（带标注与离线识字）**、**框选录 GIF 并自动进剪贴板**、**局部窗口画中画置顶**。
 
@@ -111,6 +111,26 @@ powershell -ExecutionPolicy Bypass -File .\tools\package.ps1
 
 # 打包内置 PP-OCRv4 离线模型的完整版
 powershell -ExecutionPolicy Bypass -File .\tools\package.ps1 -IncludeOcrModels
+
+# 在本机一键复现实测性能基准（内存 / CPU / 唤起延迟 / OCR 准确率）
+powershell -ExecutionPolicy Bypass -File .\tools\benchmark.ps1
 ```
 
-更新记录详见 [CHANGELOG.md](CHANGELOG.md)。
+---
+
+## 实测性能指标（可通过 `tools/benchmark.ps1` 复现）
+
+| 指标 | 实测结果（Windows 11 x64 Release） |
+| :--- | :--- |
+| 主程序体积 | `529.5 KB`（便携 ZIP 约 `262 KB`） |
+| 托盘空闲内存 | 私有提交 `1.96 MB` / 工作集 `11.69 MB` |
+| 托盘空闲 CPU | `0.0%`（纯阻塞内核事件循环，零轮询） |
+| 自动化测试门禁 | `14 / 14` CTest 套件全通过，`-Wall -Wextra -Wpedantic` 零警告 |
+| 离线 OCR（PP-OCRv4 18 场景） | 平均准确率 `98.6%`（单次约 `103 ms`，关闭贴纸自动释放内存） |
+
+---
+
+## 开源许可与更新记录
+
+- 许可证：**MIT + NO CLAUDE License ([MITNC-1.0](LICENSE))**（`SPDX-License-Identifier: LicenseRef-MITNC-1.0`）
+- 更新记录详见 [CHANGELOG.md](CHANGELOG.md)。

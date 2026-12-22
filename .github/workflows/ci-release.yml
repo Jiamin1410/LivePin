@@ -1,0 +1,64 @@
+name: CI & Release (Windows x64)
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  build-test-package:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure MinGW-w64 & CMake PATH
+        run: |
+          $mingw = "C:\msys64\mingw64\bin"
+          if (-not (Test-Path $mingw)) {
+            throw "MinGW-w64 not found at $mingw"
+          }
+          "$mingw" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & "$mingw\gcc.exe" --version
+          cmake --version
+
+      - name: Configure & Build Release (Zero-Warning Gate)
+        run: |
+          cmake -S . -B build-release -G "MinGW Makefiles" `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DLIVEPIN_BUILD_TESTS=ON `
+            -DLIVEPIN_WARNINGS_AS_ERRORS=ON
+          cmake --build build-release --parallel
+
+      - name: Run Headless Core & Algorithm CTest Suites
+        run: |
+          ctest --test-dir build-release --output-on-failure `
+            -R "^(test_utf8|test_dpi_geometry|test_json_config|test_platform_raii|test_selector_model|test_pip_math|test_gif_encoder|test_sticky_core)$"
+
+      - name: Package Portable Release ZIP
+        run: |
+          powershell -ExecutionPolicy Bypass -File .\tools\package.ps1 -SkipBuild
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LivePin-win64-portable
+          path: dist\*.zip
+
+      - name: Publish GitHub Release on Tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist\*.zip
+            dist\*\SHA256SUMS.txt

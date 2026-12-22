@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 
 project(
     LivePin
-    VERSION 1.6.0
+    VERSION 1.7.0
     DESCRIPTION "High-Performance Native Dynamic Screen Productivity Utility for Windows"
     LANGUAGES C CXX
 )

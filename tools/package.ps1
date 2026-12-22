@@ -62,6 +62,9 @@ New-Item -ItemType Directory -Path (Join-Path $stageDir "tools") -Force | Out-Nu
 Copy-Item $exePath (Join-Path $stageDir "LivePin.exe") -Force
 Copy-Item (Join-Path $RepoRoot "README.md") (Join-Path $stageDir "README.md") -Force
 Copy-Item (Join-Path $RepoRoot "CHANGELOG.md") (Join-Path $stageDir "CHANGELOG.md") -Force
+if (Test-Path (Join-Path $RepoRoot "LICENSE")) {
+    Copy-Item (Join-Path $RepoRoot "LICENSE") (Join-Path $stageDir "LICENSE") -Force
+}
 Copy-Item (Join-Path $RepoRoot "tools\download_ocr_models.ps1") (Join-Path $stageDir "tools\download_ocr_models.ps1") -Force
 
 # 2. Optional bundled PP-OCRv4 ONNX Runtime assets

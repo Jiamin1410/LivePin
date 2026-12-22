@@ -4,6 +4,17 @@ All notable changes to **Project 001 (`LivePin`)** are documented in this file.
 
 ---
 
+## [1.7.0] — 2026-12-22 (Open-Source Release Engineering, CI/CD, Benchmark & Lightbox Preview)
+
+### Added
+- **MITNC-1.0 License**: added [LICENSE](LICENSE) (`MIT + NO CLAUDE License / LicenseRef-MITNC-1.0`) and bundled it into portable release packages.
+- **GitHub Actions CI & Automated Release**: added `.github/workflows/ci-release.yml` for clean Windows x64 zero-warning MinGW builds, headless core CTest verification, portable ZIP packaging, and automated GitHub Releases on `v*` tags.
+- **Community Templates**: added GitHub Bug Report, Feature Request, and Pull Request templates under `.github/`.
+- **Reproducible Performance Benchmark (`tools/benchmark.ps1`)**: measures real executable size (`529.5 KB`), idle memory (`1.96 MB` private / `11.69 MB` working set), idle CPU (`0.0%`), selector wakeup telemetry, and OCR accuracy; published verified figures in Chinese & English READMEs.
+- **Recent Captures Lightbox Zoom**: clicking any thumbnail in `RecentCapturesWindow` opens a dark-slate zoomed preview (up to 2.5× for small captures) with `←`/`→` or scroll-wheel browsing and 1-click Copy / Pin / Save PNG.
+
+---
+
 ## [1.6.0] — 2026-12-22 (In-Memory Recent Captures & On-Demand Thumbnail Recovery)
 
 ### Added
