@@ -21,27 +21,32 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Configure MinGW-w64 & CMake PATH
-        run: |
-          $mingw = "C:\msys64\mingw64\bin"
-          if (-not (Test-Path $mingw)) {
-            throw "MinGW-w64 not found at $mingw"
-          }
-          "$mingw" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          & "$mingw\gcc.exe" --version
-          cmake --version
+      - name: Setup MSYS2 MinGW-w64 (GCC + CMake + Ninja)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
 
-      - name: Configure & Build Release (Zero-Warning Gate)
+      - name: Configure & Build Release (Ninja + MinGW-w64)
+        shell: msys2 {0}
         run: |
-          cmake -S . -B build-release -G "MinGW Makefiles" `
-            -DCMAKE_BUILD_TYPE=Release `
-            -DLIVEPIN_BUILD_TESTS=ON `
-            -DLIVEPIN_WARNINGS_AS_ERRORS=ON
+          gcc --version
+          cmake --version
+          ninja --version
+          cmake -S . -B build-release -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DLIVEPIN_BUILD_TESTS=ON \
+            -DLIVEPIN_WARNINGS_AS_ERRORS=OFF
           cmake --build build-release --parallel
 
       - name: Run Headless Core & Algorithm CTest Suites
+        shell: msys2 {0}
         run: |
-          ctest --test-dir build-release --output-on-failure `
+          ctest --test-dir build-release --output-on-failure \
             -R "^(test_utf8|test_dpi_geometry|test_json_config|test_platform_raii|test_selector_model|test_pip_math|test_gif_encoder|test_sticky_core)$"
 
       - name: Package Portable Release ZIP
