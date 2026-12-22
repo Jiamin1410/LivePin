@@ -99,6 +99,13 @@ bool AppendBrushPointDecimated(
     AnnotationPoint pt,
     float min_dist_px = 1.8f);
 
+// Returns the topmost (most recently added) kText item index containing (img_x, img_y),
+// or -1 if no text annotation is hit.
+int HitTestTextAnnotation(
+    const std::vector<AnnotationItem>& items,
+    float img_x,
+    float img_y) noexcept;
+
 // Manages committed annotations with deterministic Undo/Redo and an optional live draft item.
 class AnnotationDocument {
 public:
@@ -109,6 +116,8 @@ public:
     void CancelDraft() noexcept;
 
     void AddItem(AnnotationItem item);
+    bool UpdateItemText(size_t index, std::string new_text);
+    bool RemoveItemAt(size_t index) noexcept;
     bool Undo() noexcept;
     bool Redo() noexcept;
     void Clear() noexcept;

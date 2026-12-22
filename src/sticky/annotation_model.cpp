@@ -180,6 +180,47 @@ bool AppendBrushPointDecimated(
     return true;
 }
 
+int HitTestTextAnnotation(
+    const std::vector<AnnotationItem>& items,
+    float img_x,
+    float img_y) noexcept {
+    constexpr float kPadPx = 5.0f;
+    for (int i = static_cast<int>(items.size()) - 1; i >= 0; --i) {
+        const auto& item = items[static_cast<size_t>(i)];
+        if (item.tool != AnnotationTool::kText || item.text.empty()) {
+            continue;
+        }
+        const float fsize = std::max(10.0f, item.font_size_px);
+        float units = 0.0f;
+        for (size_t k = 0; k < item.text.size();) {
+            const uint8_t b = static_cast<uint8_t>(item.text[k]);
+            if (b < 0x80u) {
+                units += 0.62f;
+                k += 1u;
+            } else if ((b & 0xE0u) == 0xC0u) {
+                units += 0.75f;
+                k += 2u;
+            } else if ((b & 0xF0u) == 0xE0u) {
+                units += 1.05f;
+                k += 3u;
+            } else {
+                units += 1.05f;
+                k += 4u;
+            }
+        }
+        const float est_w = std::max(fsize * 1.6f, units * fsize);
+        const float est_h = fsize * 1.45f;
+        const float x0 = item.start.x - kPadPx;
+        const float y0 = item.start.y - kPadPx;
+        const float x1 = item.start.x + est_w + kPadPx;
+        const float y1 = item.start.y + est_h + kPadPx;
+        if (img_x >= x0 && img_x <= x1 && img_y >= y0 && img_y <= y1) {
+            return i;
+        }
+    }
+    return -1;
+}
+
 void AnnotationDocument::BeginDraft(AnnotationItem draft) {
     draft_ = std::move(draft);
     has_draft_ = true;
@@ -239,6 +280,24 @@ void AnnotationDocument::CancelDraft() noexcept {
 void AnnotationDocument::AddItem(AnnotationItem item) {
     items_.push_back(std::move(item));
     redo_stack_.clear();
+}
+
+bool AnnotationDocument::UpdateItemText(size_t index, std::string new_text) {
+    if (index >= items_.size() || items_[index].tool != AnnotationTool::kText || new_text.empty()) {
+        return false;
+    }
+    items_[index].text = std::move(new_text);
+    redo_stack_.clear();
+    return true;
+}
+
+bool AnnotationDocument::RemoveItemAt(size_t index) noexcept {
+    if (index >= items_.size()) {
+        return false;
+    }
+    items_.erase(items_.begin() + static_cast<ptrdiff_t>(index));
+    redo_stack_.clear();
+    return true;
 }
 
 bool AnnotationDocument::Undo() noexcept {

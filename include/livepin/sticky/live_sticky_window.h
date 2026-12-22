@@ -143,7 +143,7 @@ private:
 
     // Annotation & Inline Text helpers (live_sticky_annotations.cpp)
     void SetActiveAnnotationTool(AnnotationTool tool) noexcept;
-    void BeginInlineTextInput(float img_x, float img_y) noexcept;
+    void BeginInlineTextInput(float img_x, float img_y, int edit_index = -1) noexcept;
     void CommitInlineTextInput() noexcept;
     void CancelInlineTextInput() noexcept;
     void InvalidateOcrState() noexcept;
@@ -151,7 +151,6 @@ private:
     void OnAnnotationsMutated(bool privacy_affected) noexcept;
     bool UndoLastAnnotation() noexcept;
     bool RedoLastAnnotation() noexcept;
-    void ClearAllAnnotations() noexcept;
     void CopyAnnotatedImageToClipboard() noexcept;
     void SaveAnnotatedImageToPngFile() noexcept;
 
@@ -165,7 +164,6 @@ private:
     void CopySelectedTextOrImage() noexcept;
     void SelectAllOcrText() noexcept;
     void ShowBannerStatus(std::wstring text, UINT duration_ms = 1800) noexcept;
-    void ShowContextMenu(POINT screen_pt) noexcept;
     ToolbarBtn HitTestToolbar(POINT client_pt) const noexcept;
     PhysicalRect CurrentMonitorWorkArea() const noexcept;
     float ScaleDip(float dip) const noexcept;
@@ -227,6 +225,7 @@ private:
     UniqueFont inline_edit_font_;
     WNDPROC orig_edit_proc_ = nullptr;
     AnnotationPoint inline_text_pos_{};
+    int editing_text_index_ = -1;
 
     // OCR state
     OcrDocument ocr_doc_;

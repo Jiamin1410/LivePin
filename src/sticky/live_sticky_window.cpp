@@ -255,7 +255,8 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
             const bool on_img = ScreenToImageCoords(pt.x, pt.y, &ix, &iy);
             if (on_img && active_tool_ != AnnotationTool::kNone) {
                 if (active_tool_ == AnnotationTool::kText) {
-                    BeginInlineTextInput(ix, iy);
+                    const int hit_idx = HitTestTextAnnotation(annotations_.Items(), ix, iy);
+                    BeginInlineTextInput(ix, iy, hit_idx);
                     return 0;
                 }
                 AnnotationItem draft{};
@@ -434,8 +435,18 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
 
         case WM_LBUTTONDBLCLK: {
             POINT pt{static_cast<int16_t>(LOWORD(lparam)), static_cast<int16_t>(HIWORD(lparam))};
-            if (active_tool_ == AnnotationTool::kNone && HitTestToolbar(pt) == ToolbarBtn::kNone && on_close_) {
-                on_close_(session_id_, false);
+            if (active_tool_ == AnnotationTool::kNone && HitTestToolbar(pt) == ToolbarBtn::kNone) {
+                float ix = 0.0f, iy = 0.0f;
+                if (ScreenToImageCoords(pt.x, pt.y, &ix, &iy)) {
+                    const int hit_idx = HitTestTextAnnotation(annotations_.Items(), ix, iy);
+                    if (hit_idx >= 0) {
+                        BeginInlineTextInput(ix, iy, hit_idx);
+                        return 0;
+                    }
+                }
+                if (on_close_) {
+                    on_close_(session_id_, false);
+                }
             }
             return 0;
         }
@@ -454,12 +465,8 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
             return 0;
         }
 
-        case WM_RBUTTONUP: {
-            POINT pt{};
-            ::GetCursorPos(&pt);
-            ShowContextMenu(pt);
+        case WM_RBUTTONUP:
             return 0;
-        }
 
         case WM_KEYDOWN:
             if (wparam == VK_ESCAPE) {

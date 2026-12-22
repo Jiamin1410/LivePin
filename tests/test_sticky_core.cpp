@@ -219,6 +219,22 @@ void TestVectorAnnotationModelAndUndoRedo() {
     LP_EXPECT_EQ(doc.Items().size(), static_cast<size_t>(2));
     LP_EXPECT_EQ(doc.Items()[1].text, std::string("重点标注"));
 
+    // 3b. Text annotation hit-testing, in-place re-editing, and empty-text removal
+    LP_EXPECT_EQ(livepin::HitTestTextAnnotation(doc.Items(), 28.0f, 38.0f), 1);
+    LP_EXPECT_EQ(livepin::HitTestTextAnnotation(doc.Items(), 200.0f, 200.0f), -1);
+    LP_EXPECT_TRUE(doc.UpdateItemText(1u, "修改后文字"));
+    LP_EXPECT_EQ(doc.Items()[1].text, std::string("修改后文字"));
+    LP_EXPECT_FALSE(doc.UpdateItemText(0u, "not text"));
+    LP_EXPECT_FALSE(doc.UpdateItemText(1u, ""));
+    LP_EXPECT_TRUE(doc.RemoveItemAt(1u));
+    LP_EXPECT_EQ(doc.Items().size(), static_cast<size_t>(1));
+    // Re-add text item so subsequent item count assertions stay unchanged
+    livepin::AnnotationItem txt2{};
+    txt2.tool = livepin::AnnotationTool::kText;
+    txt2.start = {20.0f, 30.0f};
+    txt2.text = "重点标注";
+    doc.AddItem(std::move(txt2));
+
     // 4. Mosaic & Opaque Redact annotations + deterministic pixel baking tests
     livepin::AnnotationItem mosaic{};
     mosaic.tool = livepin::AnnotationTool::kMosaic;

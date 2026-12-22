@@ -195,8 +195,12 @@ void LiveStickyWindow::RenderAnnotationsLayer(ID2D1RenderTarget* rt, const D2D1_
     const float sy = (img_rc.bottom - img_rc.top) / static_cast<float>(img_h_);
 
     rt->PushAxisAlignedClip(img_rc, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-    for (const auto& item : annotations_.Items()) {
-        RenderSingleAnnotation(rt, item, img_rc, sx, sy);
+    const auto& items = annotations_.Items();
+    for (size_t i = 0; i < items.size(); ++i) {
+        if (static_cast<int>(i) == editing_text_index_ && inline_edit_.IsValid()) {
+            continue;
+        }
+        RenderSingleAnnotation(rt, items[i], img_rc, sx, sy);
     }
     if (annotations_.HasDraft()) {
         RenderSingleAnnotation(rt, annotations_.Draft(), img_rc, sx, sy);
@@ -243,19 +247,36 @@ LRESULT CALLBACK LiveStickyWindow::InlineEditProc(HWND hwnd, UINT msg, WPARAM wp
     return ::CallWindowProcW(self->orig_edit_proc_, hwnd, msg, wparam, lparam);
 }
 
-void LiveStickyWindow::BeginInlineTextInput(float img_x, float img_y) noexcept {
+void LiveStickyWindow::BeginInlineTextInput(float img_x, float img_y, int edit_index) noexcept {
     CommitInlineTextInput();
     if (!hwnd_.IsValid() || img_w_ <= 0 || img_h_ <= 0) return;
+
+    float pos_x = img_x;
+    float pos_y = img_y;
+    float base_font_px = AnnotationFontSizeForPreset(size_preset_);
+    std::wstring initial_text;
+    editing_text_index_ = -1;
+
+    if (edit_index >= 0 && static_cast<size_t>(edit_index) < annotations_.Items().size()) {
+        const auto& existing = annotations_.Items()[static_cast<size_t>(edit_index)];
+        if (existing.tool == AnnotationTool::kText) {
+            pos_x = existing.start.x;
+            pos_y = existing.start.y;
+            base_font_px = std::max(10.0f, existing.font_size_px);
+            initial_text = Utf8ToWideLossy(existing.text);
+            editing_text_index_ = edit_index;
+        }
+    }
 
     D2D1_RECT_F img_rc{};
     ComputeLayoutMetrics(&img_rc, nullptr, nullptr, nullptr, nullptr);
     const float sx = (img_rc.right - img_rc.left) / static_cast<float>(img_w_);
     const float sy = (img_rc.bottom - img_rc.top) / static_cast<float>(img_h_);
-    const float fsize = std::max(12.0f, AnnotationFontSizeForPreset(size_preset_) * (sx + sy) * 0.5f);
+    const float fsize = std::max(12.0f, base_font_px * (sx + sy) * 0.5f);
 
-    inline_text_pos_ = AnnotationPoint{img_x, img_y};
-    const int ex = static_cast<int>(std::lround(img_rc.left + img_x * sx));
-    const int ey = static_cast<int>(std::lround(img_rc.top + img_y * sy));
+    inline_text_pos_ = AnnotationPoint{pos_x, pos_y};
+    const int ex = static_cast<int>(std::lround(img_rc.left + pos_x * sx));
+    const int ey = static_cast<int>(std::lround(img_rc.top + pos_y * sy));
     const int eh = static_cast<int>(std::lround(fsize * 1.45f)) + 6;
     const int max_w = std::max(80, static_cast<int>(std::lround(img_rc.right)) - ex - 4);
     const int ew = std::min(max_w, std::max(140, static_cast<int>(std::lround(ScaleDip(180.0f)))));
@@ -268,11 +289,14 @@ void LiveStickyWindow::BeginInlineTextInput(float img_x, float img_y) noexcept {
     POINT scr_pt{ex, ey};
     ::ClientToScreen(hwnd_.Get(), &scr_pt);
     HWND edit = ::CreateWindowExW(
-        WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"EDIT", L"",
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"EDIT", initial_text.c_str(),
         WS_POPUP | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
         scr_pt.x, scr_pt.y, ew, eh,
         hwnd_.Get(), nullptr, hinstance_, nullptr);
-    if (edit == nullptr) return;
+    if (edit == nullptr) {
+        editing_text_index_ = -1;
+        return;
+    }
 
     inline_edit_.Reset(edit);
     if (inline_edit_font_.IsValid()) {
@@ -281,12 +305,23 @@ void LiveStickyWindow::BeginInlineTextInput(float img_x, float img_y) noexcept {
     ::SetWindowLongPtrW(edit, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
     orig_edit_proc_ = reinterpret_cast<WNDPROC>(
         ::SetWindowLongPtrW(edit, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&LiveStickyWindow::InlineEditProc)));
+    if (editing_text_index_ >= 0) {
+        // Hide the underlying committed text while the live edit box is active.
+        Render();
+        ::SendMessageW(edit, EM_SETSEL, 0, -1);
+    }
     ::SetFocus(edit);
 }
 
 void LiveStickyWindow::CommitInlineTextInput() noexcept {
-    if (!inline_edit_.IsValid()) return;
+    if (!inline_edit_.IsValid()) {
+        editing_text_index_ = -1;
+        return;
+    }
     HWND edit = inline_edit_.Get();
+    const int edit_idx = editing_text_index_;
+    editing_text_index_ = -1;
+
     // Prevent re-entry via WM_KILLFOCUS during DestroyWindow
     ::SetWindowLongPtrW(edit, GWLP_USERDATA, 0);
     if (orig_edit_proc_ != nullptr) {
@@ -294,22 +329,30 @@ void LiveStickyWindow::CommitInlineTextInput() noexcept {
         orig_edit_proc_ = nullptr;
     }
 
+    std::string utf8;
     const int len = ::GetWindowTextLengthW(edit);
     if (len > 0) {
         std::wstring buf(static_cast<size_t>(len) + 1u, L'\0');
         const int got = ::GetWindowTextW(edit, buf.data(), len + 1);
         buf.resize(static_cast<size_t>(std::max(0, got)));
-        const std::string utf8 = WideToUtf8Lossy(buf);
+        utf8 = WideToUtf8Lossy(buf);
+    }
+
+    if (edit_idx >= 0 && static_cast<size_t>(edit_idx) < annotations_.Items().size()) {
         if (!utf8.empty()) {
-            AnnotationItem item{};
-            item.tool = AnnotationTool::kText;
-            item.color = kAnnotationPalette[static_cast<size_t>(std::clamp(color_index_, 0, 5))];
-            item.stroke_width = AnnotationStrokeForPreset(size_preset_);
-            item.font_size_px = AnnotationFontSizeForPreset(size_preset_);
-            item.start = inline_text_pos_;
-            item.text = utf8;
-            annotations_.AddItem(std::move(item));
+            (void)annotations_.UpdateItemText(static_cast<size_t>(edit_idx), std::move(utf8));
+        } else {
+            (void)annotations_.RemoveItemAt(static_cast<size_t>(edit_idx));
         }
+    } else if (!utf8.empty()) {
+        AnnotationItem item{};
+        item.tool = AnnotationTool::kText;
+        item.color = kAnnotationPalette[static_cast<size_t>(std::clamp(color_index_, 0, 5))];
+        item.stroke_width = AnnotationStrokeForPreset(size_preset_);
+        item.font_size_px = AnnotationFontSizeForPreset(size_preset_);
+        item.start = inline_text_pos_;
+        item.text = std::move(utf8);
+        annotations_.AddItem(std::move(item));
     }
     inline_edit_.Reset();
     inline_edit_font_.Reset();
@@ -317,6 +360,7 @@ void LiveStickyWindow::CommitInlineTextInput() noexcept {
 }
 
 void LiveStickyWindow::CancelInlineTextInput() noexcept {
+    editing_text_index_ = -1;
     if (!inline_edit_.IsValid()) return;
     HWND edit = inline_edit_.Get();
     ::SetWindowLongPtrW(edit, GWLP_USERDATA, 0);
@@ -384,12 +428,6 @@ bool LiveStickyWindow::RedoLastAnnotation() noexcept {
                             IsPrivacyAnnotationTool(annotations_.Items().back().tool);
     OnAnnotationsMutated(is_privacy);
     return true;
-}
-
-void LiveStickyWindow::ClearAllAnnotations() noexcept {
-    const bool had_privacy = annotations_.HasPrivacyAnnotations();
-    annotations_.Clear();
-    OnAnnotationsMutated(had_privacy);
 }
 
 bool LiveStickyWindow::BakeAnnotatedImageBgra(std::vector<uint8_t>* out_bgra) noexcept {
