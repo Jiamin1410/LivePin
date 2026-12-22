@@ -88,6 +88,7 @@ add_library(
         src/gif/gif_lzw.c
         src/gif/clip_payload.cpp
         src/sticky/sticky_model.cpp
+        src/sticky/annotation_model.cpp
         src/sticky/ocr_preprocess.cpp
         src/sticky/ppocr_postprocess.cpp
 )
@@ -198,6 +199,7 @@ add_library(
         src/sticky/onnx_ocr_engine.cpp
         src/sticky/sticky_clipboard.cpp
         src/sticky/live_sticky_render.cpp
+        src/sticky/live_sticky_annotations.cpp
         src/sticky/live_sticky_actions.cpp
         src/sticky/live_sticky_window.cpp
         src/sticky/sticky_session_manager.cpp

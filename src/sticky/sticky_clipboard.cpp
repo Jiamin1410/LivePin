@@ -2,6 +2,7 @@
 
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include "livepin/core/utf8.h"
 
@@ -37,6 +38,50 @@ bool PutClipboardBytes(UINT format, const void* data, size_t size) noexcept {
 }
 
 }  // namespace
+
+Status WriteStickyImageToClipboard(
+    HWND owner_hwnd,
+    const uint8_t* bgra,
+    int32_t width,
+    int32_t height,
+    int32_t stride_bytes) noexcept {
+    if (bgra == nullptr || width <= 0 || height <= 0 || stride_bytes < width * 4) {
+        return Status::Error(ErrorCode::kInvalidArgument, "Invalid sticky image for clipboard");
+    }
+
+    const size_t row_bytes = static_cast<size_t>(width) * 4u;
+    const size_t pixel_bytes = row_bytes * static_cast<size_t>(height);
+    const size_t total = sizeof(BITMAPINFOHEADER) + pixel_bytes;
+
+    std::vector<uint8_t> dib(total, 0);
+    BITMAPINFOHEADER hdr{};
+    hdr.biSize = sizeof(BITMAPINFOHEADER);
+    hdr.biWidth = width;
+    hdr.biHeight = height;  // bottom-up DIB for maximum compatibility across WeChat/Feishu/Office
+    hdr.biPlanes = 1;
+    hdr.biBitCount = 32;
+    hdr.biCompression = BI_RGB;
+    hdr.biSizeImage = static_cast<DWORD>(pixel_bytes);
+    std::memcpy(dib.data(), &hdr, sizeof(hdr));
+
+    uint8_t* dst = dib.data() + sizeof(hdr);
+    for (int32_t y = 0; y < height; ++y) {
+        const uint8_t* src_row = bgra + static_cast<size_t>(height - 1 - y) * static_cast<size_t>(stride_bytes);
+        uint8_t* dst_row = dst + static_cast<size_t>(y) * row_bytes;
+        std::memcpy(dst_row, src_row, row_bytes);
+        for (int32_t x = 0; x < width; ++x) {
+            dst_row[x * 4 + 3] = 255u;
+        }
+    }
+
+    if (!OpenClipboardWithRetry(owner_hwnd)) {
+        return Status::Error(ErrorCode::kSystemApiFailure, "Failed to open clipboard", ::GetLastError());
+    }
+    ::EmptyClipboard();
+    const bool ok = PutClipboardBytes(CF_DIB, dib.data(), dib.size());
+    ::CloseClipboard();
+    return ok ? Status::Ok() : Status::Error(ErrorCode::kSystemApiFailure, "Failed to write CF_DIB");
+}
 
 Status WriteStickyTextToClipboard(HWND owner_hwnd, std::string_view utf8_text) noexcept {
     const std::wstring wide = Utf8ToWideLossy(utf8_text);

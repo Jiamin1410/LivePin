@@ -4,6 +4,16 @@ All notable changes to **Project 001 (`LivePin`)** are documented in this file.
 
 ---
 
+## [1.2.0] — 2026-12-22 (Snipaste-Style Screenshot Annotation Tools)
+
+### Added
+- **Vector Screenshot Annotations on Live Sticky** (`annotation_model.{h,cpp}`, `live_sticky_annotations.cpp`):
+  - **画框 (Rectangle)**, **箭头 (Tapered Vector Arrow)**, **画笔 (Freehand Brush)**, and **打字 (Inline IME-ready Text)** rendered via Direct2D/DirectWrite at 1:1 vector crispness across zoom levels.
+  - Contextual style sub-bar (only visible while annotating) with 6 classic palette colors and 3 stroke/font sizes (`细 / 中 / 粗`).
+  - Full Undo/Redo stack (`撤销` button, `Ctrl+Z` / `Ctrl+Y`), plus 1-click **复制截图** (`Ctrl+C`) that bakes all vector annotations onto the 1:1 original image via `ID2D1DCRenderTarget` into the clipboard (`CF_DIB`).
+
+---
+
 ## [1.1.0] — 2026-12-22 (Product Simplification & Focus)
 
 ### Changed

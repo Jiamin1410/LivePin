@@ -1,3 +1,4 @@
+#include "livepin/core/annotation_model.h"
 #include "livepin/core/ocr_preprocess.h"
 #include "livepin/core/ppocr_postprocess.h"
 #include "livepin/core/sticky_model.h"
@@ -170,6 +171,54 @@ void TestPpOcrPostProcessAndCtcDecoder() {
     LP_EXPECT_TRUE(dec.confidence > 0.9f);
 }
 
+void TestVectorAnnotationModelAndUndoRedo() {
+    // 1. Arrow geometry returns 7-vertex polygon with exact tip at end point
+    const auto empty_arrow = livepin::ComputeTaperedArrowPolygon({10.0f, 10.0f}, {11.0f, 11.0f}, 4.0f);
+    LP_EXPECT_TRUE(empty_arrow.empty());
+    const auto arrow = livepin::ComputeTaperedArrowPolygon({10.0f, 20.0f}, {110.0f, 20.0f}, 4.0f);
+    LP_EXPECT_EQ(arrow.size(), static_cast<size_t>(7));
+    LP_EXPECT_TRUE(arrow[3].x > 109.9f && arrow[3].x < 110.1f);
+    LP_EXPECT_TRUE(arrow[3].y > 19.9f && arrow[3].y < 20.1f);
+
+    // 2. Brush decimation skips sub-pixel jitter and records real movement
+    std::vector<livepin::AnnotationPoint> pts;
+    LP_EXPECT_TRUE(livepin::AppendBrushPointDecimated(pts, {10.0f, 10.0f}, 2.0f));
+    LP_EXPECT_FALSE(livepin::AppendBrushPointDecimated(pts, {10.5f, 10.5f}, 2.0f));
+    LP_EXPECT_TRUE(livepin::AppendBrushPointDecimated(pts, {15.0f, 10.0f}, 2.0f));
+    LP_EXPECT_EQ(pts.size(), static_cast<size_t>(2));
+
+    // 3. AnnotationDocument draft/commit/undo/redo lifecycle
+    livepin::AnnotationDocument doc;
+    LP_EXPECT_TRUE(doc.Empty());
+    LP_EXPECT_FALSE(doc.CanUndo());
+
+    livepin::AnnotationItem rect{};
+    rect.tool = livepin::AnnotationTool::kRect;
+    rect.start = {10.0f, 10.0f};
+    rect.end = {10.0f, 10.0f};
+    doc.BeginDraft(rect);
+    LP_EXPECT_FALSE(doc.CommitDraft());  // zero-size rect rejected
+
+    doc.BeginDraft(rect);
+    doc.UpdateDraftEnd({80.0f, 50.0f});
+    LP_EXPECT_TRUE(doc.CommitDraft());
+    LP_EXPECT_EQ(doc.Items().size(), static_cast<size_t>(1));
+
+    livepin::AnnotationItem txt{};
+    txt.tool = livepin::AnnotationTool::kText;
+    txt.start = {20.0f, 30.0f};
+    txt.text = "重点标注";
+    doc.AddItem(std::move(txt));
+    LP_EXPECT_EQ(doc.Items().size(), static_cast<size_t>(2));
+
+    LP_EXPECT_TRUE(doc.Undo());
+    LP_EXPECT_EQ(doc.Items().size(), static_cast<size_t>(1));
+    LP_EXPECT_TRUE(doc.CanRedo());
+    LP_EXPECT_TRUE(doc.Redo());
+    LP_EXPECT_EQ(doc.Items().size(), static_cast<size_t>(2));
+    LP_EXPECT_EQ(doc.Items()[1].text, std::string("重点标注"));
+}
+
 }  // namespace
 
 int main() {
@@ -177,5 +226,6 @@ int main() {
     TestBackgroundColorAndContrastSampling();
     TestOcrPreprocessAndDualLanguageFusion();
     TestPpOcrPostProcessAndCtcDecoder();
+    TestVectorAnnotationModelAndUndoRedo();
     return livepin_test::FinalizeSuite("test_sticky_core");
 }

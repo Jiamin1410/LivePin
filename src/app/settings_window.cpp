@@ -210,7 +210,7 @@ Status SettingsWindow::Show(
     HWND hwnd = ::CreateWindowExW(
         ex_style,
         kSettingsWndClass,
-        L"LivePin \u8BBE\u7F6E\u4E2D\u5FC3 (v1.1.0)",
+        L"LivePin \u8BBE\u7F6E\u4E2D\u5FC3 (v1.2.0)",
         style,
         win_x, win_y, win_w, win_h,
         owner_hwnd,

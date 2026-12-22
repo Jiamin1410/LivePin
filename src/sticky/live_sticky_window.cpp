@@ -71,6 +71,8 @@ Status LiveStickyWindow::Create(
     snap_threshold_px_ = std::clamp(options.snap_threshold_px, 0, 64);
     scale_ = 1.0f;
     opacity_percent_ = 100;
+    active_tool_ = AnnotationTool::kNone;
+    annotations_.Clear();
     cancel_workers_.store(false, std::memory_order_relaxed);
 
     const auto monitors = EnumerateDisplayMonitors();
@@ -116,6 +118,7 @@ void LiveStickyWindow::JoinWorkers() noexcept {
 }
 
 void LiveStickyWindow::Destroy() noexcept {
+    CancelInlineTextInput();
     JoinWorkers();
     if (hwnd_.IsValid()) {
         ::KillTimer(hwnd_.Get(), kTimerStatusHideId);
@@ -124,6 +127,7 @@ void LiveStickyWindow::Destroy() noexcept {
     hwnd_.Reset();
     dragging_window_ = false;
     selecting_text_ = false;
+    drawing_annotation_ = false;
 }
 
 LRESULT CALLBACK LiveStickyWindow::WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) noexcept {
@@ -197,8 +201,12 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
                     return TRUE;
                 }
                 float ix = 0.0f, iy = 0.0f;
-                if (live_text_active_ && ocr_ready_ &&
-                    ScreenToImageCoords(pt.x, pt.y, &ix, &iy) && IsPointOverOcrText(ocr_doc_, ix, iy)) {
+                const bool on_img = ScreenToImageCoords(pt.x, pt.y, &ix, &iy);
+                if (on_img && active_tool_ != AnnotationTool::kNone) {
+                    ::SetCursor(::LoadCursorW(nullptr, (active_tool_ == AnnotationTool::kText) ? IDC_IBEAM : IDC_CROSS));
+                    return TRUE;
+                }
+                if (on_img && live_text_active_ && ocr_ready_ && IsPointOverOcrText(ocr_doc_, ix, iy)) {
                     ::SetCursor(::LoadCursorW(nullptr, IDC_IBEAM));
                     return TRUE;
                 }
@@ -209,11 +217,34 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
 
         case WM_LBUTTONDOWN: {
             ::SetFocus(hwnd);
+            CommitInlineTextInput();
             POINT pt{static_cast<int16_t>(LOWORD(lparam)), static_cast<int16_t>(HIWORD(lparam))};
             if (HitTestToolbar(pt) != ToolbarBtn::kNone) return 0;
 
             float ix = 0.0f, iy = 0.0f;
-            if (live_text_active_ && ocr_ready_ && ScreenToImageCoords(pt.x, pt.y, &ix, &iy)) {
+            const bool on_img = ScreenToImageCoords(pt.x, pt.y, &ix, &iy);
+            if (on_img && active_tool_ != AnnotationTool::kNone) {
+                if (active_tool_ == AnnotationTool::kText) {
+                    BeginInlineTextInput(ix, iy);
+                    return 0;
+                }
+                AnnotationItem draft{};
+                draft.tool = active_tool_;
+                draft.color = kAnnotationPalette[static_cast<size_t>(std::clamp(color_index_, 0, 5))];
+                draft.stroke_width = AnnotationStrokeForPreset(size_preset_);
+                draft.start = AnnotationPoint{ix, iy};
+                draft.end = draft.start;
+                if (active_tool_ == AnnotationTool::kBrush) {
+                    draft.points.push_back(draft.start);
+                }
+                annotations_.BeginDraft(std::move(draft));
+                drawing_annotation_ = true;
+                ::SetCapture(hwnd);
+                Render();
+                return 0;
+            }
+
+            if (on_img && live_text_active_ && ocr_ready_) {
                 const TextCaret hit = HitTestOcrCaret(ocr_doc_, ix, iy, false);
                 if (hit.IsValid()) {
                     selecting_text_ = true;
@@ -239,6 +270,19 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
 
         case WM_MOUSEMOVE: {
             POINT pt{static_cast<int16_t>(LOWORD(lparam)), static_cast<int16_t>(HIWORD(lparam))};
+            if (drawing_annotation_) {
+                float ix = 0.0f, iy = 0.0f;
+                (void)ScreenToImageCoords(pt.x, pt.y, &ix, &iy);
+                ix = std::clamp(ix, 0.0f, static_cast<float>(std::max<int32_t>(1, img_w_)));
+                iy = std::clamp(iy, 0.0f, static_cast<float>(std::max<int32_t>(1, img_h_)));
+                if (active_tool_ == AnnotationTool::kBrush) {
+                    annotations_.AppendDraftBrushPoint(AnnotationPoint{ix, iy});
+                } else {
+                    annotations_.UpdateDraftEnd(AnnotationPoint{ix, iy});
+                }
+                Render();
+                return 0;
+            }
             if (selecting_text_) {
                 float ix = 0.0f, iy = 0.0f;
                 (void)ScreenToImageCoords(pt.x, pt.y, &ix, &iy);
@@ -269,6 +313,13 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
 
         case WM_LBUTTONUP: {
             POINT pt{static_cast<int16_t>(LOWORD(lparam)), static_cast<int16_t>(HIWORD(lparam))};
+            if (drawing_annotation_) {
+                drawing_annotation_ = false;
+                if (::GetCapture() == hwnd) ::ReleaseCapture();
+                (void)annotations_.CommitDraft();
+                Render();
+                return 0;
+            }
             if (selecting_text_) {
                 selecting_text_ = false;
                 if (::GetCapture() == hwnd) ::ReleaseCapture();
@@ -280,8 +331,23 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
                 if (::GetCapture() == hwnd) ::ReleaseCapture();
                 return 0;
             }
-            switch (HitTestToolbar(pt)) {
+            const ToolbarBtn btn = HitTestToolbar(pt);
+            const uint8_t code = static_cast<uint8_t>(btn);
+            if (code >= static_cast<uint8_t>(ToolbarBtn::kColor0) && code <= static_cast<uint8_t>(ToolbarBtn::kColor5)) {
+                color_index_ = code - static_cast<uint8_t>(ToolbarBtn::kColor0);
+                Render();
+                return 0;
+            }
+            if (code >= static_cast<uint8_t>(ToolbarBtn::kSize0) && code <= static_cast<uint8_t>(ToolbarBtn::kSize2)) {
+                size_preset_ = code - static_cast<uint8_t>(ToolbarBtn::kSize0);
+                Render();
+                return 0;
+            }
+            switch (btn) {
                 case ToolbarBtn::kExtractText:
+                    if (active_tool_ != AnnotationTool::kNone) {
+                        SetActiveAnnotationTool(AnnotationTool::kNone);
+                    }
                     if (ocr_ready_ && live_text_active_) {
                         live_text_active_ = false;
                         selection_.Clear();
@@ -290,9 +356,22 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
                         TriggerTextExtraction();
                     }
                     break;
-                case ToolbarBtn::kCopySelection:
-                    CopySelectedText();
+                case ToolbarBtn::kAnnotRect: SetActiveAnnotationTool(AnnotationTool::kRect); break;
+                case ToolbarBtn::kAnnotArrow: SetActiveAnnotationTool(AnnotationTool::kArrow); break;
+                case ToolbarBtn::kAnnotBrush: SetActiveAnnotationTool(AnnotationTool::kBrush); break;
+                case ToolbarBtn::kAnnotText: SetActiveAnnotationTool(AnnotationTool::kText); break;
+                case ToolbarBtn::kAnnotUndo:
+                    if (annotations_.Undo()) Render();
                     break;
+                case ToolbarBtn::kCopyAction:
+                    CopySelectedTextOrImage();
+                    break;
+                case ToolbarBtn::kMore: {
+                    POINT spt = pt;
+                    ::ClientToScreen(hwnd, &spt);
+                    ShowContextMenu(spt);
+                    break;
+                }
                 case ToolbarBtn::kClose:
                     if (on_close_) on_close_(session_id_, false);
                     break;
@@ -304,7 +383,7 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
 
         case WM_LBUTTONDBLCLK: {
             POINT pt{static_cast<int16_t>(LOWORD(lparam)), static_cast<int16_t>(HIWORD(lparam))};
-            if (HitTestToolbar(pt) == ToolbarBtn::kNone && on_close_) {
+            if (active_tool_ == AnnotationTool::kNone && HitTestToolbar(pt) == ToolbarBtn::kNone && on_close_) {
                 on_close_(session_id_, false);
             }
             return 0;
@@ -318,6 +397,7 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
                 opacity_percent_ = StepPipOpacityPercent(opacity_percent_, notches);
                 ApplyWindowOpacity();
             } else {
+                CommitInlineTextInput();
                 ApplyZoomNotches(notches);
             }
             return 0;
@@ -331,17 +411,23 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
         }
 
         case WM_KEYDOWN:
-            if (wparam == VK_ESCAPE && on_close_) {
-                on_close_(session_id_, false);
+            if (wparam == VK_ESCAPE) {
+                if (inline_edit_.IsValid()) {
+                    CancelInlineTextInput();
+                    return 0;
+                }
+                if (active_tool_ != AnnotationTool::kNone) {
+                    SetActiveAnnotationTool(AnnotationTool::kNone);
+                    return 0;
+                }
+                if (on_close_) on_close_(session_id_, false);
                 return 0;
             }
-            if (wparam == 'C' && (::GetKeyState(VK_CONTROL) & 0x8000) != 0) {
-                CopySelectedText();
-                return 0;
-            }
-            if (wparam == 'A' && (::GetKeyState(VK_CONTROL) & 0x8000) != 0) {
-                SelectAllOcrText();
-                return 0;
+            if ((::GetKeyState(VK_CONTROL) & 0x8000) != 0) {
+                if (wparam == 'Z' && annotations_.Undo()) { Render(); return 0; }
+                if (wparam == 'Y' && annotations_.Redo()) { Render(); return 0; }
+                if (wparam == 'C') { CopySelectedTextOrImage(); return 0; }
+                if (wparam == 'A') { SelectAllOcrText(); return 0; }
             }
             if (wparam == '0') {
                 opacity_percent_ = 100;

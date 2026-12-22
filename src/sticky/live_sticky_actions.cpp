@@ -15,8 +15,14 @@ constexpr UINT_PTR kTimerStatusHideId = 0x5601;
 
 enum StickyMenuCmd : UINT {
     kCmdExtractText = 4101,
-    kCmdCopySelection = 4102,
+    kCmdCopyAction = 4102,
     kCmdSelectAll = 4103,
+    kCmdAnnotRect = 4111,
+    kCmdAnnotArrow = 4112,
+    kCmdAnnotBrush = 4113,
+    kCmdAnnotText = 4114,
+    kCmdAnnotUndo = 4115,
+    kCmdAnnotClear = 4116,
     kCmdResetView = 4108,
     kCmdCloseOne = 4109,
     kCmdCloseAll = 4110
@@ -76,23 +82,24 @@ DWORD WINAPI LiveStickyWindow::OcrWorkerProc(LPVOID param) noexcept {
     return 0;
 }
 
-void LiveStickyWindow::CopySelectedText() noexcept {
-    if (!live_text_active_ || !ocr_ready_ || selection_.IsEmpty()) {
-        ShowBannerStatus(L"\u8BF7\u5148\u70B9\u51FB\u300C\u63D0\u53D6\u6587\u5B57\u300D\u5E76\u5212\u9009\u9700\u8981\u590D\u5236\u7684\u5185\u5BB9");
-        return;
+void LiveStickyWindow::CopySelectedTextOrImage() noexcept {
+    if (live_text_active_ && ocr_ready_ && !selection_.IsEmpty()) {
+        const std::string txt = ExtractSelectedText(ocr_doc_, selection_);
+        if (!txt.empty() && WriteStickyTextToClipboard(hwnd_.Get(), txt).ok()) {
+            ShowBannerStatus(L"\u2713 \u5DF2\u590D\u5236\u9009\u4E2D\u6587\u5B57");
+            return;
+        }
     }
-    const std::string txt = ExtractSelectedText(ocr_doc_, selection_);
-    if (!txt.empty() && WriteStickyTextToClipboard(hwnd_.Get(), txt).ok()) {
-        ShowBannerStatus(L"\u2713 \u5DF2\u590D\u5236\u9009\u4E2D\u6587\u5B57");
-    } else {
-        ShowBannerStatus(L"\u590D\u5236\u6587\u5B57\u5931\u8D25");
-    }
+    CopyAnnotatedImageToClipboard();
 }
 
 void LiveStickyWindow::SelectAllOcrText() noexcept {
     if (!ocr_ready_ || ocr_doc_.lines.empty()) {
         TriggerTextExtraction();
         return;
+    }
+    if (active_tool_ != AnnotationTool::kNone) {
+        SetActiveAnnotationTool(AnnotationTool::kNone);
     }
     live_text_active_ = true;
     selection_.anchor = TextCaret{0, 0};
@@ -126,9 +133,12 @@ void LiveStickyWindow::ResizeWindowForLayout(int32_t target_img_w, int32_t targe
     if (!hwnd_.IsValid()) return;
     const PhysicalRect cur = QueryRectPx(hwnd_.Get());
     const int32_t tb_h = static_cast<int32_t>(std::lround(ScaleDip(static_cast<float>(kToolbarHeightDip))));
+    const int32_t st_h = (active_tool_ != AnnotationTool::kNone)
+                             ? static_cast<int32_t>(std::lround(ScaleDip(static_cast<float>(kStyleBarHeightDip))))
+                             : 0;
     const int32_t min_w = static_cast<int32_t>(std::lround(ScaleDip(114.0f)));
     const int32_t nw = std::max(min_w, target_img_w + kFramePadPx * 2);
-    const int32_t nh = std::max<int32_t>(64, target_img_h + kFramePadPx * 2 + tb_h);
+    const int32_t nh = std::max<int32_t>(64, target_img_h + kFramePadPx * 2 + tb_h + st_h);
     const int32_t cx = cur.x + cur.width / 2;
     const int32_t cy = cur.y + cur.height / 2;
     PhysicalRect next{cx - nw / 2, cy - nh / 2, nw, nh};
@@ -172,9 +182,17 @@ void LiveStickyWindow::ShowContextMenu(POINT screen_pt) noexcept {
 
     const bool has_sel = live_text_active_ && ocr_ready_ && !selection_.IsEmpty();
     ::AppendMenuW(menu.Get(), MF_STRING | (live_text_active_ ? MF_CHECKED : 0), kCmdExtractText, L"\u63D0\u53D6\u6587\u5B57 / \u5212\u9009\u590D\u5236");
-    ::AppendMenuW(menu.Get(), MF_STRING | (has_sel ? 0 : MF_GRAYED), kCmdCopySelection, L"\u590D\u5236\u9009\u4E2D\u6587\u5B57 (Ctrl+C)");
     ::AppendMenuW(menu.Get(), MF_STRING | (ocr_ready_ ? 0 : MF_GRAYED), kCmdSelectAll, L"\u5168\u9009\u6587\u5B57 (Ctrl+A)");
     ::AppendMenuW(menu.Get(), MF_SEPARATOR, 0, nullptr);
+    ::AppendMenuW(menu.Get(), MF_STRING | (active_tool_ == AnnotationTool::kRect ? MF_CHECKED : 0), kCmdAnnotRect, L"\u6807\u6CE8\uFF1A\u753B\u6846");
+    ::AppendMenuW(menu.Get(), MF_STRING | (active_tool_ == AnnotationTool::kArrow ? MF_CHECKED : 0), kCmdAnnotArrow, L"\u6807\u6CE8\uFF1A\u7BAD\u5934");
+    ::AppendMenuW(menu.Get(), MF_STRING | (active_tool_ == AnnotationTool::kBrush ? MF_CHECKED : 0), kCmdAnnotBrush, L"\u6807\u6CE8\uFF1A\u753B\u7B14");
+    ::AppendMenuW(menu.Get(), MF_STRING | (active_tool_ == AnnotationTool::kText ? MF_CHECKED : 0), kCmdAnnotText, L"\u6807\u6CE8\uFF1A\u6253\u5B57");
+    ::AppendMenuW(menu.Get(), MF_STRING | (annotations_.CanUndo() ? 0 : MF_GRAYED), kCmdAnnotUndo, L"\u64A4\u9500\u4E0A\u4E00\u7B14\u6807\u6CE8 (Ctrl+Z)");
+    ::AppendMenuW(menu.Get(), MF_STRING | (annotations_.Empty() ? MF_GRAYED : 0), kCmdAnnotClear, L"\u6E05\u7A7A\u5168\u90E8\u6807\u6CE8");
+    ::AppendMenuW(menu.Get(), MF_SEPARATOR, 0, nullptr);
+    ::AppendMenuW(menu.Get(), MF_STRING, kCmdCopyAction,
+                  has_sel ? L"\u590D\u5236\u9009\u4E2D\u6587\u5B57 (Ctrl+C)" : L"\u590D\u5236\u5E26\u6807\u6CE8\u622A\u56FE (Ctrl+C)");
     ::AppendMenuW(menu.Get(), MF_STRING, kCmdResetView, L"\u91CD\u7F6E 100% \u5C3A\u5BF8\u4E0E\u900F\u660E\u5EA6 (0)");
     ::AppendMenuW(menu.Get(), MF_SEPARATOR, 0, nullptr);
     ::AppendMenuW(menu.Get(), MF_STRING, kCmdCloseOne, L"\u5173\u95ED\u6B64\u8D34\u7EB8 (Esc)");
@@ -188,6 +206,7 @@ void LiveStickyWindow::ShowContextMenu(POINT screen_pt) noexcept {
 
     switch (cmd) {
         case kCmdExtractText:
+            if (active_tool_ != AnnotationTool::kNone) SetActiveAnnotationTool(AnnotationTool::kNone);
             if (ocr_ready_ && live_text_active_) {
                 live_text_active_ = false;
                 selection_.Clear();
@@ -196,8 +215,14 @@ void LiveStickyWindow::ShowContextMenu(POINT screen_pt) noexcept {
                 TriggerTextExtraction();
             }
             break;
-        case kCmdCopySelection: CopySelectedText(); break;
         case kCmdSelectAll: SelectAllOcrText(); break;
+        case kCmdAnnotRect: SetActiveAnnotationTool(AnnotationTool::kRect); break;
+        case kCmdAnnotArrow: SetActiveAnnotationTool(AnnotationTool::kArrow); break;
+        case kCmdAnnotBrush: SetActiveAnnotationTool(AnnotationTool::kBrush); break;
+        case kCmdAnnotText: SetActiveAnnotationTool(AnnotationTool::kText); break;
+        case kCmdAnnotUndo: if (annotations_.Undo()) Render(); break;
+        case kCmdAnnotClear: annotations_.Clear(); Render(); break;
+        case kCmdCopyAction: CopySelectedTextOrImage(); break;
         case kCmdResetView:
             opacity_percent_ = 100;
             ApplyWindowOpacity();

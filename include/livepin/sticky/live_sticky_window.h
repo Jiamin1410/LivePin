@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include "livepin/core/annotation_model.h"
 #include "livepin/core/dpi_geometry.h"
 #include "livepin/core/status.h"
 #include "livepin/core/sticky_model.h"
@@ -38,10 +39,12 @@ struct StickyCreateOptions {
 // Direct2D + DirectWrite interactive "Live Sticky" floating card:
 //  - Borderless pin window: drag with edge snap, wheel zoom, Ctrl+wheel opacity
 //  - Focused Live Text OCR layer: click "提取文字", hover I-Beam, drag-select & copy text
+//  - Snipaste-style vector annotations: Rect, Arrow, Brush, inline Text, Undo/Redo, baked Copy
 class LiveStickyWindow {
 public:
     static constexpr int32_t kFramePadPx = 2;
     static constexpr int32_t kToolbarHeightDip = 34;
+    static constexpr int32_t kStyleBarHeightDip = 26;
 
     using CloseCallback = std::function<void(uint32_t session_id, bool close_all)>;
 
@@ -69,8 +72,23 @@ private:
     enum class ToolbarBtn : uint8_t {
         kNone = 0,
         kExtractText = 1,
-        kCopySelection = 2,
-        kClose = 3
+        kAnnotRect = 2,
+        kAnnotArrow = 3,
+        kAnnotBrush = 4,
+        kAnnotText = 5,
+        kAnnotUndo = 6,
+        kCopyAction = 7,
+        kMore = 8,
+        kClose = 9,
+        kColor0 = 20,
+        kColor1 = 21,
+        kColor2 = 22,
+        kColor3 = 23,
+        kColor4 = 24,
+        kColor5 = 25,
+        kSize0 = 30,
+        kSize1 = 31,
+        kSize2 = 32
     };
 
     struct ToolbarHit {
@@ -82,28 +100,42 @@ private:
     static constexpr UINT kMsgOcrCompleted = WM_APP + 0x410;
 
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) noexcept;
+    static LRESULT CALLBACK InlineEditProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) noexcept;
     LRESULT HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) noexcept;
 
-    // Rendering (live_sticky_render.cpp)
+    // Rendering (live_sticky_render.cpp & live_sticky_annotations.cpp)
     bool EnsureRenderTarget() noexcept;
     void DiscardRenderTarget() noexcept;
     void Render() noexcept;
+    void RenderAnnotationsLayer(ID2D1RenderTarget* rt, const D2D1_RECT_F& img_rc) const noexcept;
+    void RenderSingleAnnotation(
+        ID2D1RenderTarget* rt,
+        const AnnotationItem& item,
+        const D2D1_RECT_F& img_rc,
+        float sx,
+        float sy) const noexcept;
+    void RenderStyleBar(ID2D1HwndRenderTarget* rt, float top_px, float width_px, float height_px) noexcept;
     void RenderToolbar(ID2D1HwndRenderTarget* rt, float top_px, float width_px, float height_px) noexcept;
     void RenderStatusPill(ID2D1HwndRenderTarget* rt, const D2D1_RECT_F& area_rect) noexcept;
-    void ComputeLayoutMetrics(D2D1_RECT_F* out_img_rc, float* out_tb_y, float* out_tb_h) const noexcept;
-    void RebuildToolbarButtons(float top_px, float width_px, float height_px) noexcept;
+    void ComputeLayoutMetrics(D2D1_RECT_F* out_img_rc, float* out_style_y, float* out_style_h, float* out_tb_y, float* out_tb_h) const noexcept;
+    void RebuildToolbarButtons(float style_y, float style_h, float tb_y, float width_px, float tb_h) noexcept;
     bool ScreenToImageCoords(int32_t client_x, int32_t client_y, float* out_ix, float* out_iy) const noexcept;
 
-    // Async OCR worker
+    // Annotation & Inline Text helpers (live_sticky_annotations.cpp)
+    void SetActiveAnnotationTool(AnnotationTool tool) noexcept;
+    void BeginInlineTextInput(float img_x, float img_y) noexcept;
+    void CommitInlineTextInput() noexcept;
+    void CancelInlineTextInput() noexcept;
+    void CopyAnnotatedImageToClipboard() noexcept;
+
+    // Async OCR worker & actions (live_sticky_actions.cpp)
     void TriggerTextExtraction() noexcept;
     void JoinWorkers() noexcept;
     static DWORD WINAPI OcrWorkerProc(LPVOID param) noexcept;
-
-    // Actions & helpers
     void ApplyWindowOpacity() noexcept;
     void ApplyZoomNotches(int notches) noexcept;
     void ResizeWindowForLayout(int32_t target_img_w, int32_t target_img_h) noexcept;
-    void CopySelectedText() noexcept;
+    void CopySelectedTextOrImage() noexcept;
     void SelectAllOcrText() noexcept;
     void ShowBannerStatus(std::wstring text, UINT duration_ms = 1800) noexcept;
     void ShowContextMenu(POINT screen_pt) noexcept;
@@ -137,8 +169,19 @@ private:
     PhysicalRect drag_win_start_;
     bool selecting_text_ = false;
     bool live_text_active_ = false;
+    bool drawing_annotation_ = false;
     ToolbarBtn hover_btn_ = ToolbarBtn::kNone;
     std::vector<ToolbarHit> toolbar_hits_;
+
+    // Vector annotations & inline text editor
+    AnnotationDocument annotations_;
+    AnnotationTool active_tool_ = AnnotationTool::kNone;
+    int color_index_ = 0;
+    int size_preset_ = 1;
+    UniqueHwnd inline_edit_;
+    UniqueFont inline_edit_font_;
+    WNDPROC orig_edit_proc_ = nullptr;
+    AnnotationPoint inline_text_pos_{};
 
     // OCR state
     OcrDocument ocr_doc_;

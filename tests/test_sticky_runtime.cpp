@@ -95,7 +95,10 @@ void TestStickyClipboardAndLifecycleZeroLeak() {
         0, 0, 10, 10, nullptr, nullptr, hi, nullptr));
     LP_EXPECT_TRUE(host.IsValid());
 
-    // 1. Clipboard UTF-8 text copy
+    // 1. Clipboard UTF-8 text & annotated image (CF_DIB) copy
+    std::vector<uint8_t> img(64u * 48u * 4u, 200u);
+    LP_EXPECT_TRUE(livepin::WriteStickyImageToClipboard(host.Get(), img.data(), 64, 48, 64 * 4).ok());
+    LP_EXPECT_TRUE(::IsClipboardFormatAvailable(CF_DIB) != FALSE);
     LP_EXPECT_TRUE(livepin::WriteStickyTextToClipboard(host.Get(), "LivePin 测试").ok());
     LP_EXPECT_TRUE(::IsClipboardFormatAvailable(CF_UNICODETEXT) != FALSE);
 
