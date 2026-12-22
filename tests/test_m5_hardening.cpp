@@ -11,8 +11,10 @@
 #include <string>
 #include <vector>
 
+#include "livepin/app/recent_captures_window.h"
 #include "livepin/app/settings_window.h"
 #include "livepin/core/json_config.h"
+#include "livepin/core/recent_captures.h"
 #include "livepin/core/utf8.h"
 #include "livepin/platform/autostart.h"
 #include "livepin/platform/crash_handler.h"
@@ -179,11 +181,50 @@ void TestSettingsWindowLifecycleZeroLeak() {
                 static_cast<unsigned long>(usr0), static_cast<unsigned long>(usr1));
     LP_EXPECT_TRUE(gdi1 <= gdi0);
     LP_EXPECT_TRUE(usr1 <= usr0);
+
+    // RecentCapturesWindow 10-cycle zero-leak gate with populated thumbnails
+    livepin::RecentCaptureStore store;
+    std::vector<uint8_t> sample(120u * 80u * 4u, 200u);
+    store.Push("19:30:00", "复制", {0, 0, 120, 80}, 120, 80, sample);
+    store.Push("19:31:00", "贴纸", {10, 10, 120, 80}, 120, 80, sample);
+
+    for (int w = 0; w < 2; ++w) {
+        livepin::RecentCapturesWindow rw;
+        LP_EXPECT_TRUE(rw.Show(hi, nullptr, &store, nullptr).ok());
+        LP_EXPECT_TRUE(rw.IsOpen());
+        ::UpdateWindow(rw.Hwnd());
+        PumpMessages();
+        rw.Close();
+        PumpMessages();
+    }
+    ::GdiFlush();
+    const DWORD rg0 = ::GetGuiResources(::GetCurrentProcess(), GR_GDIOBJECTS);
+    const DWORD ru0 = ::GetGuiResources(::GetCurrentProcess(), GR_USEROBJECTS);
+    for (int i = 0; i < 10; ++i) {
+        livepin::RecentCapturesWindow rw;
+        LP_EXPECT_TRUE(rw.Show(hi, nullptr, &store, nullptr).ok());
+        LP_EXPECT_TRUE(rw.IsOpen());
+        ::UpdateWindow(rw.Hwnd());
+        PumpMessages();
+        rw.Close();
+        LP_EXPECT_FALSE(rw.IsOpen());
+        PumpMessages();
+    }
+    ::GdiFlush();
+    const DWORD rg1 = ::GetGuiResources(::GetCurrentProcess(), GR_GDIOBJECTS);
+    const DWORD ru1 = ::GetGuiResources(::GetCurrentProcess(), GR_USEROBJECTS);
+    std::printf("[TELEMETRY] 10-cycle RecentCapturesWindow gate: GDI %lu->%lu | USER %lu->%lu\n",
+                static_cast<unsigned long>(rg0), static_cast<unsigned long>(rg1),
+                static_cast<unsigned long>(ru0), static_cast<unsigned long>(ru1));
+    LP_EXPECT_TRUE(rg1 <= rg0);
+    LP_EXPECT_TRUE(ru1 <= ru0);
 }
 
 }  // namespace
 
 int main() {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    std::setvbuf(stderr, nullptr, _IONBF, 0);
     livepin::EnablePerMonitorDpiAwarenessV2();
     TestMiniDumpGeneration();
     TestAutostartRegistryRoundTrip();

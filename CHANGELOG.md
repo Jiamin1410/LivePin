@@ -4,6 +4,15 @@ All notable changes to **Project 001 (`LivePin`)** are documented in this file.
 
 ---
 
+## [1.6.0] — 2026-12-22 (In-Memory Recent Captures & On-Demand Thumbnail Recovery)
+
+### Added
+- **In-Memory `RecentCaptureStore` (`<= 10` items, `<= 32 MiB`)**: automatically records recent region copies, saves, sticky captures, and PiP frame snapshots strictly in RAM (zero disk writes; cleared automatically on app exit or when disabled).
+- **On-Demand `RecentCapturesWindow`**: lightweight native Win32 PerMonitorV2 thumbnail history viewer (created on demand, destroyed on close for 0 KB idle memory; verified 0 GDI/USER handle leaks across 10 cycles) with aspect-preserving thumbnails, smooth scroll, 1-click `[复制]` / `[置顶]` / `[保存]` per capture, and `[清空全部]`.
+- **Tray Quick Recovery & Privacy Toggle**: added tray menu actions `恢复最近一次截图为贴纸` and `最近截图历史 (N)...`, plus a Settings Center checkbox (`recent_captures_enabled`) that immediately clears in-memory history when disabled.
+
+---
+
 ## [1.5.0] — 2026-12-22 (Live PiP Freeze, Instant Sticky/Copy, Anti-Occlusion & Smart Watch)
 
 ### Added

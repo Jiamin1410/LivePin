@@ -199,6 +199,7 @@ Status Application::Initialize(HINSTANCE hinstance, const AppLaunchOptions& opti
 
     InstallCrashDumpHandler(app_data_dir_ + "\\crashes");
     config_.start_with_windows = IsWindowsAutostartEnabled();
+    recent_captures_.SetEnabled(config_.recent_captures_enabled);
 
     const auto monitors = EnumerateDisplayMonitors();
     const PhysicalRect virtual_bounds = ComputeVirtualDesktopBounds(monitors.data(), monitors.size());
@@ -240,6 +241,12 @@ Status Application::Initialize(HINSTANCE hinstance, const AppLaunchOptions& opti
     });
     pip_manager_.SetFrameActionCallback([this](uint32_t /*sid*/, PipFrameSnapshot snap, bool convert_to_sticky) {
         if (snap.bgra_pixels.empty() || snap.width <= 0 || snap.height <= 0) return;
+        RecordRecentCapture(
+            convert_to_sticky ? "\xE7\x94\xBB\xE4\xB8\xAD\xE7\x94\xBB\xE8\xB4\xB4\xE7\xBA\xB8" : "\xE7\x94\xBB\xE4\xB8\xAD\xE7\x94\xBB\xE5\xA4\x8D\xE5\x88\xB6",
+            snap.screen_rect,
+            snap.width,
+            snap.height,
+            snap.bgra_pixels);
         if (convert_to_sticky) {
             auto st = sticky_manager_.CreateFromBgra(
                 snap.screen_rect, std::move(snap.bgra_pixels), snap.width, snap.height, config_);
@@ -369,6 +376,8 @@ void Application::Shutdown() noexcept {
     }
     LIVEPIN_LOG_INFO("App", "Shutting down LivePin cleanly");
 
+    recent_window_.Close();
+    recent_captures_.Clear();
     settings_window_.Close();
     sticky_manager_.Shutdown();
     gif_recorder_.Shutdown();
@@ -561,16 +570,8 @@ void Application::OnSelectionCompleted(const SelectionOutcome& outcome) {
         }
         return;
     }
-    if (outcome.action == SelectorAction::kConfirmLiveSticky) {
-        auto sticky_res = sticky_manager_.CreateFromRegion(outcome, config_);
-        if (!sticky_res.ok()) {
-            tray_controller_.ShowBalloonNotification(
-                L"活贴纸创建失败",
-                Utf8ToWideLossy(sticky_res.status().message));
-        }
-        return;
-    }
-    if (outcome.action == SelectorAction::kConfirmCopyImage ||
+    if (outcome.action == SelectorAction::kConfirmLiveSticky ||
+        outcome.action == SelectorAction::kConfirmCopyImage ||
         outcome.action == SelectorAction::kConfirmSaveImage) {
         const PhysicalRect& rect = outcome.selection_rect;
         auto capturer = CreateScreenCapturer(rect, true);
@@ -585,7 +586,19 @@ void Application::OnSelectionCompleted(const SelectionOutcome& outcome) {
             return;
         }
 
+        if (outcome.action == SelectorAction::kConfirmLiveSticky) {
+            RecordRecentCapture("\xE8\xB4\xB4\xE7\xBA\xB8", rect, rect.width, rect.height, pixels);
+            auto sticky_res = sticky_manager_.CreateFromBgra(rect, std::move(pixels), rect.width, rect.height, config_);
+            if (!sticky_res.ok()) {
+                tray_controller_.ShowBalloonNotification(
+                    L"活贴纸创建失败",
+                    Utf8ToWideLossy(sticky_res.status().message));
+            }
+            return;
+        }
+
         if (outcome.action == SelectorAction::kConfirmCopyImage) {
+            RecordRecentCapture("\xE6\xA1\x86\xE9\x80\x89\xE5\xA4\x8D\xE5\x88\xB6", rect, rect.width, rect.height, pixels);
             const Status cb_st = WriteStickyImageToClipboard(
                 host_hwnd_.Get(), pixels.data(), rect.width, rect.height, rect.width * 4);
             if (cb_st.ok()) {
@@ -596,6 +609,7 @@ void Application::OnSelectionCompleted(const SelectionOutcome& outcome) {
             return;
         }
 
+        RecordRecentCapture("\xE6\xA1\x86\xE9\x80\x89\xE4\xBF\x9D\xE5\xAD\x98", rect, rect.width, rect.height, pixels);
         SYSTEMTIME st{};
         ::GetLocalTime(&st);
         wchar_t file_buf[MAX_PATH]{};
@@ -672,6 +686,12 @@ void Application::OnTrayCommand(TrayCommand cmd) {
         case TrayCommand::kToggleHideAllPinned:
             ToggleHideAllPinnedWindows();
             break;
+        case TrayCommand::kRestoreLatestCapture:
+            RestoreLatestCaptureAsSticky();
+            break;
+        case TrayCommand::kOpenRecentCaptures:
+            OpenRecentCapturesWindow();
+            break;
         case TrayCommand::kOpenSettings:
             OpenSettingsWindow();
             break;
@@ -686,6 +706,120 @@ void Application::OnTrayCommand(TrayCommand cmd) {
                 ::PostMessageW(host_hwnd_.Get(), WM_CLOSE, 0, 0);
             }
             break;
+    }
+}
+
+void Application::RecordRecentCapture(
+    const char* source_tag_utf8,
+    const PhysicalRect& rect,
+    int32_t width,
+    int32_t height,
+    const std::vector<uint8_t>& bgra_pixels) {
+    if (!recent_captures_.IsEnabled() || width <= 0 || height <= 0 || bgra_pixels.empty()) {
+        return;
+    }
+    SYSTEMTIME st{};
+    ::GetLocalTime(&st);
+    char ts_buf[16]{};
+    std::snprintf(
+        ts_buf,
+        sizeof(ts_buf),
+        "%02u:%02u:%02u",
+        static_cast<unsigned>(st.wHour),
+        static_cast<unsigned>(st.wMinute),
+        static_cast<unsigned>(st.wSecond));
+    (void)recent_captures_.Push(
+        ts_buf,
+        source_tag_utf8 != nullptr ? source_tag_utf8 : "",
+        rect,
+        width,
+        height,
+        bgra_pixels);
+    tray_controller_.UpdateRecentCaptureCount(recent_captures_.Count());
+    recent_window_.Refresh();
+}
+
+void Application::RestoreLatestCaptureAsSticky() {
+    const RecentCaptureItem* latest = recent_captures_.Latest();
+    if (latest == nullptr) {
+        return;
+    }
+    HandleRecentCaptureAction(latest->id, RecentCaptureAction::kPinSticky);
+}
+
+void Application::OpenRecentCapturesWindow() {
+    const Status st = recent_window_.Show(
+        hinstance_,
+        nullptr,
+        &recent_captures_,
+        [this](uint32_t cid, RecentCaptureAction act) {
+            HandleRecentCaptureAction(cid, act);
+        });
+    if (!st.ok()) {
+        LIVEPIN_LOG_WARN("App", "Failed to open RecentCapturesWindow: %s", st.message.c_str());
+    }
+}
+
+void Application::HandleRecentCaptureAction(uint32_t capture_id, RecentCaptureAction action) {
+    if (action == RecentCaptureAction::kClearAll) {
+        recent_captures_.Clear();
+        tray_controller_.UpdateRecentCaptureCount(0);
+        return;
+    }
+    const RecentCaptureItem* item = recent_captures_.FindById(capture_id);
+    if (item == nullptr || item->bgra_pixels.empty() || item->width <= 0 || item->height <= 0) {
+        return;
+    }
+
+    if (action == RecentCaptureAction::kCopy) {
+        const Status cb = WriteStickyImageToClipboard(
+            host_hwnd_.Get(), item->bgra_pixels.data(), item->width, item->height, item->width * 4);
+        if (cb.ok()) {
+            tray_controller_.ShowBalloonNotification(L"\u5DF2\u91CD\u65B0\u590D\u5236\u622A\u56FE", L"\u56FE\u7247\u5DF2\u5199\u5165\u526A\u8D34\u677F\uFF0C\u53EF\u76F4\u63A5 Ctrl+V \u7C98\u8D34");
+        }
+        return;
+    }
+
+    if (action == RecentCaptureAction::kPinSticky) {
+        auto st = sticky_manager_.CreateFromBgra(
+            item->source_rect, item->bgra_pixels, item->width, item->height, config_);
+        if (!st.ok()) {
+            tray_controller_.ShowBalloonNotification(L"\u6062\u590D\u8D34\u7EB8\u5931\u8D25", Utf8ToWideLossy(st.status().message));
+        }
+        return;
+    }
+
+    if (action == RecentCaptureAction::kSavePng) {
+        SYSTEMTIME st{};
+        ::GetLocalTime(&st);
+        wchar_t file_buf[MAX_PATH]{};
+        std::swprintf(
+            file_buf,
+            MAX_PATH,
+            L"LivePin_%04u%02u%02u_%02u%02u%02u.png",
+            static_cast<unsigned>(st.wYear),
+            static_cast<unsigned>(st.wMonth),
+            static_cast<unsigned>(st.wDay),
+            static_cast<unsigned>(st.wHour),
+            static_cast<unsigned>(st.wMinute),
+            static_cast<unsigned>(st.wSecond));
+        OPENFILENAMEW ofn{};
+        ofn.lStructSize = sizeof(ofn);
+        ofn.hwndOwner = recent_window_.IsOpen() ? recent_window_.Hwnd() : host_hwnd_.Get();
+        ofn.lpstrFilter = L"PNG \u56FE\u7247 (*.png)\0*.png\0\u6240\u6709\u6587\u4EF6 (*.*)\0*.*\0";
+        ofn.lpstrFile = file_buf;
+        ofn.nMaxFile = MAX_PATH;
+        ofn.lpstrDefExt = L"png";
+        ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+        if (::GetSaveFileNameW(&ofn)) {
+            const Status save_st = SaveBgraImageToPngFile(
+                file_buf, item->bgra_pixels.data(), item->width, item->height, item->width * 4);
+            if (save_st.ok()) {
+                tray_controller_.ShowBalloonNotification(L"\u622A\u56FE\u5DF2\u4FDD\u5B58", file_buf);
+            } else {
+                tray_controller_.ShowBalloonNotification(L"\u4FDD\u5B58\u5931\u8D25", Utf8ToWideLossy(save_st.message));
+            }
+        }
     }
 }
 
@@ -779,6 +913,9 @@ bool Application::ApplyAndSaveConfiguration(const AppConfig& next_config) {
 
     config_ = next_config;
     Logger::Instance().SetMinLevel(ParseLogLevel(config_.log_level));
+    recent_captures_.SetEnabled(config_.recent_captures_enabled);
+    tray_controller_.UpdateRecentCaptureCount(recent_captures_.Count());
+    recent_window_.Refresh();
     tray_controller_.UpdateHotkeyStatus(hotkey_manager_.Entries());
 
     const Status auto_st = SetWindowsAutostartEnabled(config_.start_with_windows);
@@ -800,6 +937,9 @@ void Application::ReloadConfiguration() {
     }
     config_ = loaded.TakeValue();
     Logger::Instance().SetMinLevel(ParseLogLevel(config_.log_level));
+    recent_captures_.SetEnabled(config_.recent_captures_enabled);
+    tray_controller_.UpdateRecentCaptureCount(recent_captures_.Count());
+    recent_window_.Refresh();
     hotkey_manager_.ApplyConfig(config_.hotkeys);
     tray_controller_.UpdateHotkeyStatus(hotkey_manager_.Entries());
     LIVEPIN_LOG_INFO("App", "Configuration reloaded successfully");

@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 
 project(
     LivePin
-    VERSION 1.5.0
+    VERSION 1.6.0
     DESCRIPTION "High-Performance Native Dynamic Screen Productivity Utility for Windows"
     LANGUAGES C CXX
 )
@@ -102,6 +102,7 @@ add_library(
         src/gif/clip_payload.cpp
         src/sticky/sticky_model.cpp
         src/sticky/annotation_model.cpp
+        src/sticky/recent_captures.cpp
         src/sticky/ocr_preprocess.cpp
         src/sticky/ppocr_postprocess.cpp
 )
@@ -248,6 +249,7 @@ add_executable(
         src/app/hotkey_manager.cpp
         src/app/tray_controller.cpp
         src/app/settings_window.cpp
+        src/app/recent_captures_window.cpp
         src/app/application.cpp
         src/app/main.cpp
         assets/app.rc
@@ -316,7 +318,7 @@ if(LIVEPIN_BUILD_TESTS)
     livepin_add_test(test_sticky_runtime tests/test_sticky_runtime.cpp)
     livepin_add_test(test_ocr_accuracy tests/test_ocr_accuracy.cpp)
 
-    add_executable(test_m5_hardening tests/test_m5_hardening.cpp src/app/settings_window.cpp)
+    add_executable(test_m5_hardening tests/test_m5_hardening.cpp src/app/settings_window.cpp src/app/recent_captures_window.cpp)
     target_include_directories(
         test_m5_hardening
         PRIVATE

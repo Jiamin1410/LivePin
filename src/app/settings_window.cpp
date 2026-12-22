@@ -44,6 +44,7 @@ enum CtrlId : int {
     kChkGifRipple = 5013,
 
     kChkAutostart = 5030,
+    kChkRecentCaptures = 5034,
     kEditPipOpacity = 5031,
     kEditPipSnap = 5032,
     kComboLogLevel = 5033,
@@ -291,7 +292,7 @@ Status SettingsWindow::Show(
 
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
     const DWORD ex_style = WS_EX_DLGMODALFRAME;
-    RECT rc{0, 0, S(548), S(444)};
+    RECT rc{0, 0, S(548), S(472)};
     ::AdjustWindowRectEx(&rc, style, FALSE, ex_style);
     const int win_w = rc.right - rc.left;
     const int win_h = rc.bottom - rc.top;
@@ -563,7 +564,7 @@ void SettingsWindow::BuildControls() noexcept {
     CreateCtrl(0, L"BUTTON", L"\u5F55\u5236\u5149\u6807", WS_TABSTOP | BS_AUTOCHECKBOX, 344, 246, 80, 22, kChkGifCursor);
     CreateCtrl(0, L"BUTTON", L"\u70B9\u51FB\u6CE2\u7EB9", WS_TABSTOP | BS_AUTOCHECKBOX, 430, 246, 82, 22, kChkGifRipple);
 
-    // Card 3: General & PiP (card y = 296..388)
+    // Card 3: General & PiP (card y = 296..416)
     CreateCtrl(0, L"BUTTON", L"\u968F Windows \u5F00\u673A\u81EA\u52A8\u542F\u52A8", WS_TABSTOP | BS_AUTOCHECKBOX, 32, 326, 198, 22, kChkAutostart);
     add_label(L"\u65E5\u5FD7\u7EA7\u522B:", 284, 326, 68);
     HWND cb_log = CreateCtrl(0, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 356, 324, 156, 140, kComboLogLevel);
@@ -574,11 +575,12 @@ void SettingsWindow::BuildControls() noexcept {
     CreateCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_NUMBER, 188, 353, 56, 24, kEditPipOpacity);
     add_label(L"\u8FB9\u7F18\u5438\u9644\u9608\u503C (px):", 284, 354, 124);
     CreateCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_NUMBER, 412, 353, 56, 24, kEditPipSnap);
+    CreateCtrl(0, L"BUTTON", L"\u8BB0\u5F55\u6700\u8FD1\u622A\u56FE\uFF08\u4EC5\u5185\u5B58\uFF0C\u6700\u591A 10 \u5F20 / 32 MB\uFF0C\u9000\u51FA\u5373\u6E05\u7A7A\uFF09", WS_TABSTOP | BS_AUTOCHECKBOX, 32, 384, 460, 22, kChkRecentCaptures);
 
-    // Footer owner-drawn modern buttons (y = 400..430)
-    CreateCtrl(0, L"BUTTON", L"\u6062\u590D\u9ED8\u8BA4", WS_TABSTOP | BS_OWNERDRAW, 16, 400, 96, 30, kBtnResetDefaults);
-    CreateCtrl(0, L"BUTTON", L"\u4FDD\u5B58\u5E76\u5E94\u7528", WS_TABSTOP | BS_OWNERDRAW, 328, 400, 108, 30, kBtnSaveApply);
-    CreateCtrl(0, L"BUTTON", L"\u53D6\u6D88", WS_TABSTOP | BS_OWNERDRAW, 444, 400, 88, 30, kBtnCancel);
+    // Footer owner-drawn modern buttons (y = 428..458)
+    CreateCtrl(0, L"BUTTON", L"\u6062\u590D\u9ED8\u8BA4", WS_TABSTOP | BS_OWNERDRAW, 16, 428, 96, 30, kBtnResetDefaults);
+    CreateCtrl(0, L"BUTTON", L"\u4FDD\u5B58\u5E76\u5E94\u7528", WS_TABSTOP | BS_OWNERDRAW, 328, 428, 108, 30, kBtnSaveApply);
+    CreateCtrl(0, L"BUTTON", L"\u53D6\u6D88", WS_TABSTOP | BS_OWNERDRAW, 444, 428, 88, 30, kBtnCancel);
 }
 
 void SettingsWindow::PaintChrome(HDC hdc) noexcept {
@@ -633,7 +635,7 @@ void SettingsWindow::PaintChrome(HDC hdc) noexcept {
     ::DrawTextW(hdc, L"\uFF08\u70B9\u51FB\u8F93\u5165\u6846\u540E\u76F4\u63A5\u6309\u4E0B\u7EC4\u5408\u952E\uFF0CEsc \u53D6\u6D88\uFF09", -1, &hk_hint_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
     draw_card(214, 284, L"\u6781\u901F\u5F55 GIF");
-    draw_card(296, 388, L"\u901A\u7528\u4E0E\u753B\u4E2D\u753B");
+    draw_card(296, 416, L"\u901A\u7528\u4E0E\u753B\u4E2D\u753B");
 
     ::SelectObject(hdc, old_font);
     ::SelectObject(hdc, old_pen);
@@ -697,6 +699,7 @@ void SettingsWindow::PopulateFromConfig(const AppConfig& cfg) noexcept {
     SetChecked(d, kChkGifRipple, cfg.gif.draw_click_ripple);
 
     SetChecked(d, kChkAutostart, cfg.start_with_windows);
+    SetChecked(d, kChkRecentCaptures, cfg.recent_captures_enabled);
     SetEditInt(d, kEditPipOpacity, cfg.pip.default_opacity_percent);
     SetEditInt(d, kEditPipSnap, cfg.pip.snap_threshold_px);
     SelectComboText(d, kComboLogLevel, Utf8ToWideLossy(cfg.log_level).c_str());
@@ -761,6 +764,7 @@ bool SettingsWindow::CollectAndValidate(AppConfig* out_cfg, std::wstring* err_ms
     cfg.gif.draw_click_ripple = IsChecked(d, kChkGifRipple);
 
     cfg.start_with_windows = IsChecked(d, kChkAutostart);
+    cfg.recent_captures_enabled = IsChecked(d, kChkRecentCaptures);
     cfg.pip.default_opacity_percent = std::clamp<int32_t>(ReadEditInt(d, kEditPipOpacity, 100), 30, 100);
     cfg.pip.snap_threshold_px = std::clamp<int32_t>(ReadEditInt(d, kEditPipSnap, 12), 0, 64);
     cfg.log_level = ReadComboUtf8(d, kComboLogLevel);

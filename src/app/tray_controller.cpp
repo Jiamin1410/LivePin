@@ -220,6 +220,10 @@ void TrayController::UpdatePinnedHiddenState(bool hidden) noexcept {
     pinned_hidden_ = hidden;
 }
 
+void TrayController::UpdateRecentCaptureCount(size_t recent_count) noexcept {
+    recent_capture_count_ = recent_count;
+}
+
 Status TrayController::ShowBalloonNotification(std::wstring_view title, std::wstring_view info) noexcept {
     if (!icon_added_ || owner_hwnd_ == nullptr) {
         return Status::Error(ErrorCode::kInvalidArgument, "Tray icon not initialized");
@@ -266,6 +270,18 @@ void TrayController::ShowContextMenu() noexcept {
     ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kLiveSticky), lbl_sticky.c_str());
     ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kLivePip), lbl_pip.c_str());
     ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kInstantGif), lbl_gif.c_str());
+
+    if (recent_capture_count_ > 0) {
+        ::AppendMenuW(menu.Get(), MF_SEPARATOR, 0, nullptr);
+        ::AppendMenuW(
+            menu.Get(),
+            MF_STRING,
+            static_cast<UINT_PTR>(TrayCommand::kRestoreLatestCapture),
+            L"\u6062\u590D\u6700\u8FD1\u4E00\u6B21\u622A\u56FE\u4E3A\u8D34\u7EB8");
+        wchar_t rec_lbl[64]{};
+        std::swprintf(rec_lbl, 64, L"\u6700\u8FD1\u622A\u56FE\u5386\u53F2 (%u)...", static_cast<unsigned>(recent_capture_count_));
+        ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kOpenRecentCaptures), rec_lbl);
+    }
 
     if (active_pip_count_ > 0 || active_sticky_count_ > 0) {
         ::AppendMenuW(menu.Get(), MF_SEPARATOR, 0, nullptr);

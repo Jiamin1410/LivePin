@@ -1,6 +1,7 @@
 #include "livepin/core/annotation_model.h"
 #include "livepin/core/ocr_preprocess.h"
 #include "livepin/core/ppocr_postprocess.h"
+#include "livepin/core/recent_captures.h"
 #include "livepin/core/sticky_model.h"
 
 #include <cstdint>
@@ -269,6 +270,46 @@ void TestVectorAnnotationModelAndUndoRedo() {
     LP_EXPECT_EQ(r0[3], static_cast<uint8_t>(255));  // A
 }
 
+void TestRecentCaptureStoreBudgetsAndEviction() {
+    // 1. Item-count cap (max 3 items, generous byte budget)
+    livepin::RecentCaptureStore store(3u, 1024u * 1024u);
+    LP_EXPECT_TRUE(store.Empty());
+    LP_EXPECT_EQ(store.TotalBytes(), static_cast<size_t>(0));
+
+    auto make_buf = [](int32_t w, int32_t h, uint8_t v) {
+        return std::vector<uint8_t>(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u, v);
+    };
+    const uint32_t id1 = store.Push("10:00:01", "复制", {0, 0, 10, 10}, 10, 10, make_buf(10, 10, 10u));
+    const uint32_t id2 = store.Push("10:00:02", "贴纸", {0, 0, 10, 10}, 10, 10, make_buf(10, 10, 20u));
+    const uint32_t id3 = store.Push("10:00:03", "保存", {0, 0, 10, 10}, 10, 10, make_buf(10, 10, 30u));
+    const uint32_t id4 = store.Push("10:00:04", "画中画", {0, 0, 10, 10}, 10, 10, make_buf(10, 10, 40u));
+
+    LP_EXPECT_EQ(store.Count(), static_cast<size_t>(3));
+    LP_EXPECT_TRUE(store.FindById(id1) == nullptr);  // oldest evicted
+    LP_EXPECT_TRUE(store.FindById(id2) != nullptr);
+    LP_EXPECT_TRUE(store.FindById(id3) != nullptr);
+    LP_EXPECT_TRUE(store.Latest() != nullptr && store.Latest()->id == id4);
+    LP_EXPECT_EQ(store.TotalBytes(), static_cast<size_t>(3u * 10u * 10u * 4u));
+
+    // 2. Byte-budget cap (max 10 items, 1024 bytes -> each 16x8 image is 512 bytes, so max 2 fit!)
+    livepin::RecentCaptureStore byte_store(10u, 1024u);
+    const uint32_t b1 = byte_store.Push("11:00:01", "复制", {0, 0, 16, 8}, 16, 8, make_buf(16, 8, 1u));
+    const uint32_t b2 = byte_store.Push("11:00:02", "复制", {0, 0, 16, 8}, 16, 8, make_buf(16, 8, 2u));
+    const uint32_t b3 = byte_store.Push("11:00:03", "复制", {0, 0, 16, 8}, 16, 8, make_buf(16, 8, 3u));
+    LP_EXPECT_EQ(byte_store.Count(), static_cast<size_t>(2));
+    LP_EXPECT_EQ(byte_store.TotalBytes(), static_cast<size_t>(1024));
+    LP_EXPECT_TRUE(byte_store.FindById(b1) == nullptr);
+    LP_EXPECT_TRUE(byte_store.FindById(b2) != nullptr);
+    LP_EXPECT_TRUE(byte_store.FindById(b3) != nullptr);
+
+    // 3. Disabling immediately clears and rejects future pushes
+    byte_store.SetEnabled(false);
+    LP_EXPECT_TRUE(byte_store.Empty());
+    LP_EXPECT_EQ(byte_store.TotalBytes(), static_cast<size_t>(0));
+    LP_EXPECT_EQ(byte_store.Push("11:00:04", "复制", {0, 0, 16, 8}, 16, 8, make_buf(16, 8, 4u)), 0u);
+    LP_EXPECT_TRUE(byte_store.Empty());
+}
+
 }  // namespace
 
 int main() {
@@ -277,5 +318,6 @@ int main() {
     TestOcrPreprocessAndDualLanguageFusion();
     TestPpOcrPostProcessAndCtcDecoder();
     TestVectorAnnotationModelAndUndoRedo();
+    TestRecentCaptureStoreBudgetsAndEviction();
     return livepin_test::FinalizeSuite("test_sticky_core");
 }

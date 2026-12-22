@@ -21,6 +21,7 @@ Selecting a region creates a borderless always-on-top sticky window so you can r
 - **Annotations & Privacy Redaction**: Rectangle, tapered arrow, freehand brush, inline text (with native IME support), **mosaic pixelation**, and **opaque redaction bars**, paired with 6 colors, 3 stroke/block presets, `Ctrl + Z` / `Ctrl + Y` undo/redo, and irreversible pixel baking on copy/save.
 - **Offline Text Extraction**: Click the OCR icon to highlight and copy text directly on the screenshot. Uses lazy-loaded local `PP-OCRv4` models via ONNX Runtime when installed (unloaded automatically when sticky windows close), and falls back to built-in Windows Offline OCR otherwise. **No images are ever uploaded.**
 - **Clean Interaction**: Press `Ctrl + C` to copy or `Ctrl + S` to save PNG directly from selection, or pin as a sticky card with flicker-free scroll-wheel zoom, `Ctrl + wheel` opacity, edge snapping, and auto-dimming toolbar on mouse leave. `Ctrl + C` copies selected text or the baked annotated image; `Ctrl + S` saves annotated PNG.
+- **In-Memory Recent Captures**: Keeps up to 10 recent captures (`<= 32 MB` cap) strictly in RAM (**never written to disk, wiped on exit**, toggleable in Settings) with a lightweight on-demand thumbnail window and 1-click tray restore.
 
 **Common use cases**:
 - Grabbing error messages, account numbers, shipping details, or PDF snippets and copying text straight out of the image.

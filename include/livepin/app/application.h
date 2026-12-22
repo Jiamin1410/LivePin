@@ -13,9 +13,11 @@
 #include <string>
 
 #include "livepin/app/hotkey_manager.h"
+#include "livepin/app/recent_captures_window.h"
 #include "livepin/app/settings_window.h"
 #include "livepin/app/tray_controller.h"
 #include "livepin/core/json_config.h"
+#include "livepin/core/recent_captures.h"
 #include "livepin/core/status.h"
 #include "livepin/gif/gif_recorder_controller.h"
 #include "livepin/overlay/region_selector_overlay.h"
@@ -62,6 +64,15 @@ private:
     void OnTrayCommand(TrayCommand cmd);
     void OnSelectionCompleted(const SelectionOutcome& outcome);
     void OpenSettingsWindow();
+    void OpenRecentCapturesWindow();
+    void RestoreLatestCaptureAsSticky();
+    void RecordRecentCapture(
+        const char* source_tag_utf8,
+        const PhysicalRect& rect,
+        int32_t width,
+        int32_t height,
+        const std::vector<uint8_t>& bgra_pixels);
+    void HandleRecentCaptureAction(uint32_t capture_id, RecentCaptureAction action);
     void ToggleHideAllPinnedWindows();
     bool ApplyAndSaveConfiguration(const AppConfig& next_config);
     void ReloadConfiguration();
@@ -85,6 +96,8 @@ private:
     GifRecorderController gif_recorder_;
     StickySessionManager sticky_manager_;
     SettingsWindow settings_window_;
+    RecentCaptureStore recent_captures_;
+    RecentCapturesWindow recent_window_;
     bool pinned_hidden_ = false;
     bool initialized_ = false;
 };

@@ -128,6 +128,7 @@ struct TranslationConfig {
 struct AppConfig {
     int32_t schema_version = 1;
     bool start_with_windows = false;
+    bool recent_captures_enabled = true;
     std::string log_level = "info";
     HotkeyConfig hotkeys;
     PipConfig pip;

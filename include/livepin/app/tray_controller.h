@@ -30,6 +30,8 @@ enum class TrayCommand : uint32_t {
     kStopGifRecording = 2007,
     kCloseAllStickies = 2008,
     kToggleHideAllPinned = 2012,
+    kRestoreLatestCapture = 2013,
+    kOpenRecentCaptures = 2014,
     kOpenSettings = 2009,
     kReloadConfig = 2010,
     kOpenConfigFolder = 2011,
@@ -57,6 +59,7 @@ public:
     void UpdateGifRecordingState(bool recording) noexcept;
     void UpdateStickySessionCount(size_t active_stickies) noexcept;
     void UpdatePinnedHiddenState(bool hidden) noexcept;
+    void UpdateRecentCaptureCount(size_t recent_count) noexcept;
     Status ShowBalloonNotification(std::wstring_view title, std::wstring_view info) noexcept;
 
     // Handles custom tray callback messages and Explorer "TaskbarCreated" recovery.
@@ -80,6 +83,7 @@ private:
     bool gif_recording_ = false;
     size_t active_sticky_count_ = 0;
     bool pinned_hidden_ = false;
+    size_t recent_capture_count_ = 0;
     CommandCallback callback_;
 };
 
