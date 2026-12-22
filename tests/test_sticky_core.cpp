@@ -1,3 +1,4 @@
+#include "livepin/core/ocr_preprocess.h"
 #include "livepin/core/sticky_model.h"
 #include "livepin/core/table_reconstructor.h"
 #include "livepin/core/translation_protocol.h"
@@ -185,6 +186,48 @@ void TestTranslationProtocolAndUrlParser() {
     LP_EXPECT_EQ(r2.value()[1], std::string("取消"));
 }
 
+void TestOcrPreprocessAndDualLanguageFusion() {
+    // 1. Dark-mode image triggers automatic luminance inversion + upscaling + border padding
+    std::vector<uint8_t> dark(100u * 40u * 4u, 24u);
+    for (size_t i = 3; i < dark.size(); i += 4) dark[i] = 255u;
+    for (int y = 10; y < 30; ++y) {
+        for (int x = 10; x < 90; ++x) {
+            uint8_t* p = &dark[(static_cast<size_t>(y) * 100u + static_cast<size_t>(x)) * 4u];
+            p[0] = 230u; p[1] = 230u; p[2] = 230u; p[3] = 255u;
+        }
+    }
+    const auto prep = livepin::PreprocessImageForOcr(dark.data(), 100, 40, 100 * 4);
+    LP_EXPECT_TRUE(prep.inverted);
+    LP_EXPECT_TRUE(prep.scale >= 2.0);
+    LP_EXPECT_TRUE(prep.pad_x >= 16);
+    LP_EXPECT_TRUE(prep.width > 200);
+    // Reverse coordinate mapping stays strictly in original pixel bounds
+    const auto mapped = livepin::MapPreprocessedRectToOriginal(
+        static_cast<float>(prep.pad_x) + 10.0f * static_cast<float>(prep.scale),
+        static_cast<float>(prep.pad_y) + 10.0f * static_cast<float>(prep.scale),
+        80.0f * static_cast<float>(prep.scale),
+        20.0f * static_cast<float>(prep.scale),
+        prep, 100, 40);
+    LP_EXPECT_EQ(mapped.x, 10);
+    LP_EXPECT_EQ(mapped.y, 10);
+    LP_EXPECT_EQ(mapped.width, 80);
+    LP_EXPECT_EQ(mapped.height, 20);
+
+    // 2. Dual-language fusion: upgrades pure English/code line, preserves Chinese line, no duplicates
+    livepin::OcrDocument zh{};
+    zh.lines.push_back({"H 刨 0 World!", {10, 10, 140, 20}, {}, 1.0f});
+    zh.lines.push_back({"中文标题测试", {10, 40, 140, 20}, {}, 1.0f});
+    livepin::OcrDocument en{};
+    en.lines.push_back({"Hello World!", {10, 10, 140, 20}, {{"Hello", {10, 10, 60, 20}}, {"World!", {75, 10, 75, 20}}}, 1.0f});
+    en.lines.push_back({"garbage", {10, 40, 140, 20}, {{"garbage", {10, 40, 140, 20}}}, 1.0f});
+
+    LP_EXPECT_TRUE(livepin::ShouldConsultEnglishOcr(zh));
+    livepin::FuseDualLanguageOcrDocuments(zh, en);
+    LP_EXPECT_EQ(zh.lines.size(), static_cast<size_t>(2));
+    LP_EXPECT_EQ(zh.lines[0].text, std::string("Hello World!"));
+    LP_EXPECT_EQ(zh.lines[1].text, std::string("中文标题测试"));
+}
+
 }  // namespace
 
 int main() {
@@ -192,5 +235,6 @@ int main() {
     TestBackgroundColorAndContrastSampling();
     Test5x4TableReconstructionBorderlessAndBordered();
     TestTranslationProtocolAndUrlParser();
+    TestOcrPreprocessAndDualLanguageFusion();
     return livepin_test::FinalizeSuite("test_sticky_core");
 }

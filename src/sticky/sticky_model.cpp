@@ -142,15 +142,60 @@ double RelativeLuminance(StickyRgb c) noexcept {
     return 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
 }
 
+bool IsFullwidthPunctuation(uint32_t cp) noexcept {
+    return (cp >= 0x3001u && cp <= 0x301Fu) ||
+           (cp >= 0xFF01u && cp <= 0xFF0Fu) ||
+           (cp >= 0xFF1Au && cp <= 0xFF20u) ||
+           (cp >= 0xFF3Bu && cp <= 0xFF40u) ||
+           (cp >= 0xFF5Bu && cp <= 0xFF65u);
+}
+
+bool IsAsciiDigit(uint32_t cp) noexcept {
+    return cp >= '0' && cp <= '9';
+}
+
 std::string StripSpuriousCjkSpaces(const std::string& text) {
     const auto spans = DecodeUtf8Spans(text);
-    if (spans.size() < 3) return text;
+    if (spans.size() < 2) return text;
     std::string out;
     out.reserve(text.size());
     for (size_t i = 0; i < spans.size(); ++i) {
-        if (spans[i].cp == ' ' && i > 0 && i + 1 < spans.size() &&
-            IsCjkCodepoint(spans[i - 1].cp) && IsCjkCodepoint(spans[i + 1].cp)) {
+        const uint32_t cur = spans[i].cp;
+        const uint32_t prev = (i > 0) ? spans[i - 1].cp : 0u;
+        const uint32_t next = (i + 1 < spans.size()) ? spans[i + 1].cp : 0u;
+
+        // Convert full-width dot/comma/colon/percent between ASCII digits into clean ASCII
+        if (cur == 0xFF0Eu /* ． */ && (IsAsciiDigit(prev) || IsAsciiDigit(next) || prev == ' ' || next == ' ')) {
+            out.push_back('.');
             continue;
+        }
+        if (cur == 0xFF05u /* ％ */ && (IsAsciiDigit(prev) || prev == ' ')) {
+            out.push_back('%');
+            continue;
+        }
+
+        if (cur == ' ' && i > 0 && i + 1 < spans.size()) {
+            // 1. Space between two CJK characters
+            if (IsCjkCodepoint(prev) && IsCjkCodepoint(next)) continue;
+            // 2. Space adjacent to full-width CJK punctuation
+            if (IsFullwidthPunctuation(prev) || IsFullwidthPunctuation(next)) continue;
+            // 3. Space around '.', ',', ':' between digits (e.g. "10 : 30", "1 . 93", "128 , 500")
+            if ((prev == '.' || prev == ',' || prev == ':' || prev == 0xFF0Eu || prev == 0xFF0Cu || prev == 0xFF1Au) &&
+                IsAsciiDigit(next)) {
+                continue;
+            }
+            if (IsAsciiDigit(prev) &&
+                (next == '.' || next == ',' || next == ':' || next == '%' || next == 0xFF0Eu || next == 0xFF0Cu ||
+                 next == 0xFF1Au || next == 0xFF05u)) {
+                continue;
+            }
+            // 4. Space immediately after '(' or before ')'
+            if (prev == '(' || next == ')') continue;
+            // 5. Space between leading +/- sign and digit (e.g. "+ 4.00%")
+            if ((prev == '+' || prev == '-') && IsAsciiDigit(next) &&
+                (i < 2 || spans[i - 2].cp == ' ')) {
+                continue;
+            }
         }
         out.append(text, spans[i].byte_start, spans[i].byte_end - spans[i].byte_start);
     }

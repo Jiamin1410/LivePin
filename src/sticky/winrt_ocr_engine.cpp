@@ -13,6 +13,7 @@
 #include <cstring>
 #include <cwchar>
 
+#include "livepin/core/ocr_preprocess.h"
 #include "livepin/core/utf8.h"
 #include "livepin/platform/logger.h"
 #include "livepin/platform/raii_handles.h"
@@ -41,6 +42,7 @@ inline HRESULT ComQueryInterface(IUnknown* obj, REFIID iid, void** out) noexcept
     return CallVtbl<Fn>(obj, 0, iid, out);
 }
 
+constexpr GUID kIidILanguageFactory = {0x9B0252AC, 0x0C27, 0x44F8, {0xB7, 0x92, 0x97, 0x93, 0xFB, 0x66, 0xC6, 0x3E}};
 constexpr GUID kIidIBufferFactory = {0x71AF914D, 0xC10F, 0x484B, {0xBC, 0x50, 0x14, 0xBC, 0x62, 0x3B, 0x3A, 0x27}};
 constexpr GUID kIidIBuffer = {0x905A0FE0, 0xBC53, 0x11DF, {0x8C, 0x49, 0x00, 0x1E, 0x4F, 0xC6, 0x86, 0xDA}};
 constexpr GUID kIidIBufferByteAccess = {0x905A0FEF, 0xBC53, 0x11DF, {0x8C, 0x49, 0x00, 0x1E, 0x4F, 0xC6, 0x86, 0xDA}};
@@ -64,6 +66,7 @@ class WinRtOcrEngine final : public IOcrEngine {
 public:
     WinRtOcrEngine() = default;
     ~WinRtOcrEngine() noexcept override {
+        en_ocr_engine_.Reset();
         ocr_engine_.Reset();
         sb_statics_.Reset();
         buf_factory_.Reset();
@@ -93,7 +96,7 @@ public:
             return false;
         }
 
-        // IOcrEngineStatics::TryCreateFromUserProfileLanguages -> slot 10
+        // Primary: user profile language (zh-Hans-CN on Chinese Windows) -> slot 10
         using TryCreateUserFn = HRESULT(STDMETHODCALLTYPE*)(void*, IUnknown**);
         ComPtr<IUnknown> raw_engine;
         if (FAILED(CallVtbl<TryCreateUserFn>(ocr_statics.Get(), 10, raw_engine.ReleaseAndGetAddressOf())) || !raw_engine) {
@@ -105,10 +108,15 @@ public:
             if (need_uninit) ro_uninit_();
             return false;
         }
+
+        // Optional secondary: en-US engine for crisp English/code/numeric accuracy -> slot 9
+        TryInitLanguageEngine(ocr_statics.Get(), L"en-US", en_ocr_engine_);
+
         if (FAILED(GetFactory(L"Windows.Storage.Streams.Buffer", kIidIBufferFactory,
                               reinterpret_cast<void**>(buf_factory_.ReleaseAndGetAddressOf()))) ||
             FAILED(GetFactory(L"Windows.Graphics.Imaging.SoftwareBitmap", kIidISoftwareBitmapStatics,
                               reinterpret_cast<void**>(sb_statics_.ReleaseAndGetAddressOf())))) {
+            en_ocr_engine_.Reset();
             ocr_engine_.Reset();
             if (need_uninit) ro_uninit_();
             return false;
@@ -138,9 +146,12 @@ public:
         ::QueryPerformanceFrequency(&freq);
         ::QueryPerformanceCounter(&t0);
 
-        const uint32_t byte_count = static_cast<uint32_t>(width) * static_cast<uint32_t>(height) * 4u;
+        const OcrPreprocessResult prep = PreprocessImageForOcr(bgra, width, height, stride_bytes);
+        if (prep.bgra.empty() || prep.width <= 0 || prep.height <= 0) {
+            return Result<OcrDocument>::Err(ErrorCode::kInvalidArgument, "OCR preprocessing failed");
+        }
+        const uint32_t byte_count = static_cast<uint32_t>(prep.width) * static_cast<uint32_t>(prep.height) * 4u;
 
-        // IBufferFactory::Create -> slot 6
         using BufCreateFn = HRESULT(STDMETHODCALLTYPE*)(void*, UINT32, IUnknown**);
         ComPtr<IUnknown> raw_buf;
         HRESULT hr = CallVtbl<BufCreateFn>(buf_factory_.Get(), 6, byte_count, raw_buf.ReleaseAndGetAddressOf());
@@ -154,27 +165,18 @@ public:
             return Result<OcrDocument>::Err(ErrorCode::kSystemApiFailure, "Failed to access WinRT IBuffer bytes");
         }
 
-        // IBufferByteAccess::Buffer -> slot 3 (inherits IUnknown directly)
         using GetBytesFn = HRESULT(STDMETHODCALLTYPE*)(void*, BYTE**);
         BYTE* dst = nullptr;
         if (FAILED(CallVtbl<GetBytesFn>(byte_access.Get(), 3, &dst)) || dst == nullptr) {
             return Result<OcrDocument>::Err(ErrorCode::kSystemApiFailure, "IBufferByteAccess::Buffer failed");
         }
-        const size_t row_bytes = static_cast<size_t>(width) * 4u;
-        for (int32_t y = 0; y < height; ++y) {
-            const uint8_t* src_row = bgra + static_cast<size_t>(y) * static_cast<size_t>(stride_bytes);
-            uint8_t* dst_row = dst + static_cast<size_t>(y) * row_bytes;
-            std::memcpy(dst_row, src_row, row_bytes);
-            for (int32_t x = 0; x < width; ++x) dst_row[x * 4 + 3] = 255u;
-        }
-        // IBuffer::put_Length -> slot 8
+        std::memcpy(dst, prep.bgra.data(), byte_count);
         using PutLenFn = HRESULT(STDMETHODCALLTYPE*)(void*, UINT32);
         CallVtbl<PutLenFn>(ibuf.Get(), 8, byte_count);
 
-        // ISoftwareBitmapStatics::CreateCopyWithAlphaFromBuffer -> slot 10 (Bgra8=87, Premultiplied=0)
         using CreateCopyAlphaFn = HRESULT(STDMETHODCALLTYPE*)(void*, IUnknown*, INT32, INT32, INT32, INT32, IUnknown**);
         ComPtr<IUnknown> software_bmp;
-        hr = CallVtbl<CreateCopyAlphaFn>(sb_statics_.Get(), 10, ibuf.Get(), 87, width, height, 0,
+        hr = CallVtbl<CreateCopyAlphaFn>(sb_statics_.Get(), 10, ibuf.Get(), 87, prep.width, prep.height, 0,
                                          software_bmp.ReleaseAndGetAddressOf());
         if (FAILED(hr) || !software_bmp) {
             return Result<OcrDocument>::Err(ErrorCode::kSystemApiFailure, "SoftwareBitmap creation failed", static_cast<uint32_t>(hr));
@@ -192,10 +194,59 @@ public:
             }
         } bmp_close{software_bmp.Get()};
 
-        // IOcrEngine::RecognizeAsync -> slot 6
+        auto primary_res = RunEngineOnBitmap(ocr_engine_.Get(), software_bmp.Get(), prep, width, height);
+        if (!primary_res.ok()) {
+            return primary_res;
+        }
+        OcrDocument doc = primary_res.TakeValue();
+
+        // Dual-language line fusion: consult en-US on the same SoftwareBitmap for English/code/numeric lines.
+        if (en_ocr_engine_ && ShouldConsultEnglishOcr(doc)) {
+            auto en_res = RunEngineOnBitmap(en_ocr_engine_.Get(), software_bmp.Get(), prep, width, height);
+            if (en_res.ok()) {
+                FuseDualLanguageOcrDocuments(doc, en_res.value());
+            }
+        }
+
+        NormalizeOcrDocument(doc);
+        ::QueryPerformanceCounter(&t1);
+        doc.elapsed_ms = (freq.QuadPart > 0) ? (static_cast<double>(t1.QuadPart - t0.QuadPart) * 1000.0 / static_cast<double>(freq.QuadPart)) : 0.0;
+        return Result<OcrDocument>::Ok(std::move(doc));
+    }
+
+private:
+    void TryInitLanguageEngine(IUnknown* ocr_statics, const wchar_t* tag, ComPtr<IUnknown>& out_engine) const noexcept {
+        ComPtr<IUnknown> lang_factory;
+        if (FAILED(GetFactory(L"Windows.Globalization.Language", kIidILanguageFactory,
+                              reinterpret_cast<void**>(lang_factory.ReleaseAndGetAddressOf()))) || !lang_factory) {
+            return;
+        }
+        HSTRING_HANDLE htag = nullptr;
+        if (FAILED(create_str_(tag, static_cast<UINT32>(std::wcslen(tag)), &htag)) || htag == nullptr) {
+            return;
+        }
+        using CreateLangFn = HRESULT(STDMETHODCALLTYPE*)(void*, HSTRING_HANDLE, IUnknown**);
+        ComPtr<IUnknown> lang_obj;
+        const HRESULT hr_l = CallVtbl<CreateLangFn>(lang_factory.Get(), 6, htag, lang_obj.ReleaseAndGetAddressOf());
+        delete_str_(htag);
+        if (FAILED(hr_l) || !lang_obj) return;
+
+        using TryCreateLangFn = HRESULT(STDMETHODCALLTYPE*)(void*, IUnknown*, IUnknown**);
+        ComPtr<IUnknown> raw_en;
+        if (SUCCEEDED(CallVtbl<TryCreateLangFn>(ocr_statics, 9, lang_obj.Get(), raw_en.ReleaseAndGetAddressOf())) && raw_en) {
+            (void)ComQueryInterface(raw_en.Get(), kIidIOcrEngine, reinterpret_cast<void**>(out_engine.ReleaseAndGetAddressOf()));
+        }
+    }
+
+    Result<OcrDocument> RunEngineOnBitmap(
+        IUnknown* engine,
+        IUnknown* software_bmp,
+        const OcrPreprocessResult& prep,
+        int32_t orig_w,
+        int32_t orig_h) const {
         using RecAsyncFn = HRESULT(STDMETHODCALLTYPE*)(void*, IUnknown*, IUnknown**);
         ComPtr<IUnknown> async_raw;
-        hr = CallVtbl<RecAsyncFn>(ocr_engine_.Get(), 6, software_bmp.Get(), async_raw.ReleaseAndGetAddressOf());
+        HRESULT hr = CallVtbl<RecAsyncFn>(engine, 6, software_bmp, async_raw.ReleaseAndGetAddressOf());
         if (FAILED(hr) || !async_raw) {
             return Result<OcrDocument>::Err(ErrorCode::kSystemApiFailure, "OcrEngine::RecognizeAsync failed", static_cast<uint32_t>(hr));
         }
@@ -221,7 +272,6 @@ public:
             return Result<OcrDocument>::Err(ErrorCode::kSystemApiFailure, "WinRT OCR async operation failed", static_cast<uint32_t>(err_hr));
         }
 
-        // IAsyncOperation<OcrResult>::GetResults -> slot 8
         using GetResFn = HRESULT(STDMETHODCALLTYPE*)(void*, IUnknown**);
         ComPtr<IUnknown> res_raw;
         hr = CallVtbl<GetResFn>(async_raw.Get(), 8, res_raw.ReleaseAndGetAddressOf());
@@ -237,8 +287,8 @@ public:
         }
 
         OcrDocument doc{};
-        doc.image_width = width;
-        doc.image_height = height;
+        doc.image_width = orig_w;
+        doc.image_height = orig_h;
         doc.engine_name = Name();
 
         using GetObjFn = HRESULT(STDMETHODCALLTYPE*)(void*, IUnknown**);
@@ -247,7 +297,6 @@ public:
         using GetHStrFn = HRESULT(STDMETHODCALLTYPE*)(void*, HSTRING_HANDLE*);
         using GetRectFn = HRESULT(STDMETHODCALLTYPE*)(void*, WinRtRect*);
 
-        // IOcrResult::get_Lines -> slot 6
         ComPtr<IUnknown> lines_view;
         if (SUCCEEDED(CallVtbl<GetObjFn>(ocr_res.Get(), 6, lines_view.ReleaseAndGetAddressOf())) && lines_view) {
             UINT32 line_count = 0;
@@ -259,13 +308,10 @@ public:
 
                 OcrLine line{};
                 HSTRING_HANDLE htext = nullptr;
-                // IOcrLine::get_Text -> slot 7
                 if (SUCCEEDED(CallVtbl<GetHStrFn>(line_abi.Get(), 7, &htext)) && htext != nullptr) {
                     line.text = HStringToUtf8(htext);
                     delete_str_(htext);
                 }
-
-                // IOcrLine::get_Words -> slot 6
                 ComPtr<IUnknown> words_view;
                 if (SUCCEEDED(CallVtbl<GetObjFn>(line_abi.Get(), 6, words_view.ReleaseAndGetAddressOf())) && words_view) {
                     UINT32 word_count = 0;
@@ -277,18 +323,14 @@ public:
 
                         OcrWord word{};
                         HSTRING_HANDLE hw = nullptr;
-                        // IOcrWord::get_Text -> slot 7, get_BoundingRect -> slot 6
                         if (SUCCEEDED(CallVtbl<GetHStrFn>(word_abi.Get(), 7, &hw)) && hw != nullptr) {
                             word.text = HStringToUtf8(hw);
                             delete_str_(hw);
                         }
                         WinRtRect r{};
                         if (SUCCEEDED(CallVtbl<GetRectFn>(word_abi.Get(), 6, &r))) {
-                            word.bounds = PhysicalRect{
-                                static_cast<int32_t>(std::floor(r.x)),
-                                static_cast<int32_t>(std::floor(r.y)),
-                                std::max<int32_t>(1, static_cast<int32_t>(std::ceil(r.width))),
-                                std::max<int32_t>(1, static_cast<int32_t>(std::ceil(r.height)))};
+                            word.bounds = MapPreprocessedRectToOriginal(
+                                r.x, r.y, r.width, r.height, prep, orig_w, orig_h);
                             line.bounds = line.bounds.IsEmpty() ? word.bounds : UnionRects(line.bounds, word.bounds);
                         }
                         if (!word.text.empty()) line.words.push_back(std::move(word));
@@ -299,14 +341,9 @@ public:
                 }
             }
         }
-
-        NormalizeOcrDocument(doc);
-        ::QueryPerformanceCounter(&t1);
-        doc.elapsed_ms = (freq.QuadPart > 0) ? (static_cast<double>(t1.QuadPart - t0.QuadPart) * 1000.0 / static_cast<double>(freq.QuadPart)) : 0.0;
         return Result<OcrDocument>::Ok(std::move(doc));
     }
 
-private:
     template <typename T>
     T LoadSym(const char* name) const noexcept {
         return reinterpret_cast<T>(reinterpret_cast<void*>(::GetProcAddress(combase_.Get(), name)));
@@ -337,6 +374,7 @@ private:
     WinGetBufFn get_buf_ = nullptr;
 
     ComPtr<IUnknown> ocr_engine_;
+    ComPtr<IUnknown> en_ocr_engine_;
     ComPtr<IUnknown> buf_factory_;
     ComPtr<IUnknown> sb_statics_;
 };

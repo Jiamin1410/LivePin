@@ -88,6 +88,7 @@ add_library(
         src/gif/gif_lzw.c
         src/gif/clip_payload.cpp
         src/sticky/sticky_model.cpp
+        src/sticky/ocr_preprocess.cpp
         src/sticky/table_reconstructor.cpp
         src/sticky/translation_protocol.cpp
 )
@@ -288,4 +289,5 @@ if(LIVEPIN_BUILD_TESTS)
     livepin_add_test(test_gif_pipeline tests/test_gif_pipeline.cpp)
     livepin_add_test(test_sticky_core tests/test_sticky_core.cpp)
     livepin_add_test(test_sticky_runtime tests/test_sticky_runtime.cpp)
+    livepin_add_test(test_ocr_accuracy tests/test_ocr_accuracy.cpp)
 endif()
