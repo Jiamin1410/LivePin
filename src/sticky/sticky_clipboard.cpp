@@ -1,10 +1,13 @@
 #include "livepin/sticky/sticky_clipboard.h"
 
+#include <wincodec.h>
+
 #include <cstring>
 #include <string>
 #include <vector>
 
 #include "livepin/core/utf8.h"
+#include "livepin/platform/raii_handles.h"
 
 namespace livepin {
 namespace {
@@ -81,6 +84,88 @@ Status WriteStickyImageToClipboard(
     const bool ok = PutClipboardBytes(CF_DIB, dib.data(), dib.size());
     ::CloseClipboard();
     return ok ? Status::Ok() : Status::Error(ErrorCode::kSystemApiFailure, "Failed to write CF_DIB");
+}
+
+Status SaveBgraImageToPngFile(
+    const std::wstring& file_path,
+    const uint8_t* bgra,
+    int32_t width,
+    int32_t height,
+    int32_t stride_bytes) noexcept {
+    if (file_path.empty() || bgra == nullptr || width <= 0 || height <= 0 || stride_bytes < width * 4) {
+        return Status::Error(ErrorCode::kInvalidArgument, "Invalid arguments for PNG export");
+    }
+
+    const HRESULT co_hr = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const bool need_uninit = SUCCEEDED(co_hr);
+
+    ComPtr<IWICImagingFactory> factory;
+    HRESULT hr = ::CoCreateInstance(
+        CLSID_WICImagingFactory,
+        nullptr,
+        CLSCTX_INPROC_SERVER,
+        IID_IWICImagingFactory,
+        reinterpret_cast<void**>(factory.ReleaseAndGetAddressOf()));
+    if (FAILED(hr) || !factory) {
+        if (need_uninit) ::CoUninitialize();
+        return Status::Error(ErrorCode::kSystemApiFailure, "Failed to initialize WIC factory", static_cast<uint32_t>(hr));
+    }
+
+    ComPtr<IWICStream> stream;
+    hr = factory->CreateStream(stream.ReleaseAndGetAddressOf());
+    if (SUCCEEDED(hr)) {
+        hr = stream->InitializeFromFilename(file_path.c_str(), GENERIC_WRITE);
+    }
+
+    ComPtr<IWICBitmapEncoder> encoder;
+    if (SUCCEEDED(hr)) {
+        hr = factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, encoder.ReleaseAndGetAddressOf());
+    }
+    if (SUCCEEDED(hr)) {
+        hr = encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache);
+    }
+
+    ComPtr<IWICBitmapFrameEncode> frame;
+    if (SUCCEEDED(hr)) {
+        hr = encoder->CreateNewFrame(frame.ReleaseAndGetAddressOf(), nullptr);
+    }
+    if (SUCCEEDED(hr)) {
+        hr = frame->Initialize(nullptr);
+    }
+    if (SUCCEEDED(hr)) {
+        hr = frame->SetSize(static_cast<UINT>(width), static_cast<UINT>(height));
+    }
+    WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGR;
+    if (SUCCEEDED(hr)) {
+        hr = frame->SetPixelFormat(&fmt);
+    }
+    if (SUCCEEDED(hr)) {
+        const UINT buf_size = static_cast<UINT>(stride_bytes) * static_cast<UINT>(height);
+        hr = frame->WritePixels(
+            static_cast<UINT>(height),
+            static_cast<UINT>(stride_bytes),
+            buf_size,
+            const_cast<BYTE*>(bgra));
+    }
+    if (SUCCEEDED(hr)) {
+        hr = frame->Commit();
+    }
+    if (SUCCEEDED(hr)) {
+        hr = encoder->Commit();
+    }
+
+    frame.Reset();
+    encoder.Reset();
+    stream.Reset();
+    factory.Reset();
+    if (need_uninit) {
+        ::CoUninitialize();
+    }
+
+    if (FAILED(hr)) {
+        return Status::Error(ErrorCode::kSystemApiFailure, "Failed to encode PNG file", static_cast<uint32_t>(hr));
+    }
+    return Status::Ok();
 }
 
 Status WriteStickyTextToClipboard(HWND owner_hwnd, std::string_view utf8_text) noexcept {

@@ -47,7 +47,7 @@ Status LiveStickyWindow::EnsureWindowClassRegistered(HINSTANCE hinstance) noexce
 Status LiveStickyWindow::Create(
     HINSTANCE hinstance,
     D2dSharedResources* d2d_shared,
-    OcrEngineManager* ocr_manager,
+    std::shared_ptr<OcrEngineManager> ocr_manager,
     StickyCreateOptions options,
     CloseCallback on_close) {
     if (options.image_width <= 0 || options.image_height <= 0 ||
@@ -63,7 +63,7 @@ Status LiveStickyWindow::Create(
     session_id_ = options.session_id;
     hinstance_ = hinstance;
     d2d_shared_ = d2d_shared;
-    ocr_manager_ = ocr_manager;
+    ocr_manager_ = std::move(ocr_manager);
     on_close_ = std::move(on_close);
     image_bgra_ = std::move(options.bgra_pixels);
     img_w_ = options.image_width;
@@ -73,7 +73,9 @@ Status LiveStickyWindow::Create(
     opacity_percent_ = 100;
     active_tool_ = AnnotationTool::kNone;
     annotations_.Clear();
-    cancel_workers_.store(false, std::memory_order_relaxed);
+    ocr_ready_ = false;
+    ocr_running_ = false;
+    active_ocr_job_.reset();
 
     const auto monitors = EnumerateDisplayMonitors();
     const int mi = FindMonitorIndexForRect(options.source_rect, monitors.data(), monitors.size());
@@ -110,11 +112,18 @@ Status LiveStickyWindow::Create(
 }
 
 void LiveStickyWindow::JoinWorkers() noexcept {
-    cancel_workers_.store(true, std::memory_order_release);
+    if (active_ocr_job_) {
+        active_ocr_job_->cancelled.store(true, std::memory_order_release);
+    }
     if (ocr_thread_.IsValid()) {
-        ::WaitForSingleObject(ocr_thread_.Get(), 5000);
+        // Brief non-janky grace wait; if OCR is still running, safely detach:
+        // worker owns its own shared_ptr<OcrJobState> and never touches `this`.
+        const DWORD wait_rc = ::WaitForSingleObject(ocr_thread_.Get(), 50);
+        (void)wait_rc;
         ocr_thread_.Reset();
     }
+    active_ocr_job_.reset();
+    ocr_running_ = false;
 }
 
 void LiveStickyWindow::Destroy() noexcept {
@@ -165,11 +174,16 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
 
         case kMsgOcrCompleted: {
             ocr_running_ = false;
+            std::shared_ptr<OcrJobState> job = active_ocr_job_;
+            if (!job || job->cancelled.load(std::memory_order_acquire)) {
+                return 0;
+            }
             Result<OcrDocument> res = Result<OcrDocument>::Err(ErrorCode::kNotFound, "");
             {
-                ScopedSrwLock g(result_lock_);
-                res = std::move(async_ocr_result_);
+                ScopedSrwLock g(job->lock);
+                res = std::move(job->result);
             }
+            active_ocr_job_.reset();
             if (res.ok()) {
                 ocr_doc_ = res.TakeValue();
                 ocr_ready_ = true;

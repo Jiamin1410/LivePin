@@ -474,6 +474,7 @@ LRESULT RegionSelectorOverlay::HandleMessage(
 
         case WM_KEYDOWN: {
             if (!session_active_) return 0;
+            const bool ctrl_held = (::GetKeyState(VK_CONTROL) & 0x8000) != 0;
             const bool shift_held = (::GetKeyState(VK_SHIFT) & 0x8000) != 0;
             switch (wparam) {
                 case VK_ESCAPE:
@@ -487,10 +488,21 @@ LRESULT RegionSelectorOverlay::HandleMessage(
                     break;
                 case '3':
                 case VK_RETURN:
+                case VK_SPACE:
                     state_.ConfirmWithAction(SelectorAction::kConfirmLiveSticky);
                     break;
                 case 'C':
+                    if (ctrl_held) {
+                        state_.ConfirmWithAction(SelectorAction::kConfirmCopyImage);
+                        break;
+                    }
                     CopyHoveredHexColorToClipboard();
+                    return 0;
+                case 'S':
+                    if (ctrl_held) {
+                        state_.ConfirmWithAction(SelectorAction::kConfirmSaveImage);
+                        break;
+                    }
                     return 0;
                 case VK_LEFT:
                     state_.NudgeSelection(-1, 0, shift_held);

@@ -4,6 +4,20 @@ All notable changes to **Project 001 (`LivePin`)** are documented in this file.
 
 ---
 
+## [1.3.2] — 2026-12-22 (Stability Hardening, Press-to-Record Hotkeys & Direct Selector Copy/Save)
+
+### Fixed
+- **Eliminated OCR & GIF Worker Thread UAF**: decoupled background OCR inference (`OcrJobState`) and GIF capture/encode pipelines (`GifRecordingSession::SharedState`) from window/session `this` pointers via `std::shared_ptr` ownership, with checked `WaitForSingleObject` handling and safe non-blocking detachment on close/cancel.
+- **Selector `Ctrl+C` / `Ctrl+S` vs `C` Color Picker**: pressing `Ctrl+C` in the region selector now copies the selected region directly to the clipboard and exits (`Ctrl+S` saves lossless PNG via WIC, `Space` pins as sticky), while bare `C` continues copying the hovered pixel HEX color.
+- **Hotkey Conflict Detection & Rollback**: `Application::ApplyAndSaveConfiguration` now checks `HotkeyManager::ApplyConfig()` before persisting; any system-occupied shortcut is reported by name and rolled back cleanly without closing Settings.
+- **Single Version Source & `windres` Compatibility**: unified version metadata (`1.3.2`) from `CMakeLists.txt` into generated `livepin/version.h` (consumed by `app.rc`, `SettingsWindow`, `Application`, and `tools/package.ps1`), with fallback `windres` preprocessor handling when MinGW paths contain spaces.
+
+### Added
+- **Press-to-Record Hotkey Controls**: replaced text edit fields in `SettingsWindow` with custom `LivePin.HotkeyBox.v1` capture controls (live modifier preview, `Esc` cancel, duplicate check, and automatic global hotkey suspension while Settings is open).
+- **Dynamic GIF Ring Memory Budget**: capped SPSC GIF frame ring allocation to ~48 MiB (`3..7` slots) and immediately release ring memory after session completion.
+
+---
+
 ## [1.3.1] — 2026-12-22 (Zero-Flicker Atomic Sticky Zoom)
 
 ### Fixed

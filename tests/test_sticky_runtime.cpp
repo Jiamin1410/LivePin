@@ -146,7 +146,7 @@ void TestStickyClipboardAndLifecycleZeroLeak() {
     // 3. Narrow vertical capture (e.g. 180x540 sidebar) must NOT widen or stretch to 540px
     livepin::D2dSharedResources d2d;
     LP_EXPECT_TRUE(d2d.EnsureInitialized().ok());
-    livepin::OcrEngineManager ocr;
+    auto ocr = std::make_shared<livepin::OcrEngineManager>();
     livepin::LiveStickyWindow narrow_win;
     livepin::StickyCreateOptions narrow_opt{};
     narrow_opt.session_id = 999;
@@ -154,13 +154,51 @@ void TestStickyClipboardAndLifecycleZeroLeak() {
     narrow_opt.image_width = 180;
     narrow_opt.image_height = 540;
     narrow_opt.bgra_pixels.assign(180u * 540u * 4u, 220u);
-    LP_EXPECT_TRUE(narrow_win.Create(hi, &d2d, &ocr, std::move(narrow_opt), nullptr).ok());
+    LP_EXPECT_TRUE(narrow_win.Create(hi, &d2d, ocr, std::move(narrow_opt), nullptr).ok());
     PumpMessages();
     RECT nrc{};
     LP_EXPECT_TRUE(::GetWindowRect(narrow_win.Hwnd(), &nrc) != FALSE);
     const int narrow_win_w = nrc.right - nrc.left;
     LP_EXPECT_EQ(narrow_win_w, 180 + 2 * 2);  // Exact image width + 2px border on each side
     narrow_win.Destroy();
+
+    // 4. Stress test: trigger OCR and immediately destroy window without waiting (must never UAF)
+    for (int i = 0; i < 6; ++i) {
+        livepin::LiveStickyWindow stress_win;
+        livepin::StickyCreateOptions opt{};
+        opt.session_id = static_cast<uint32_t>(1000 + i);
+        opt.source_rect = {100, 100, 240, 120};
+        opt.image_width = 240;
+        opt.image_height = 120;
+        opt.bgra_pixels.assign(240u * 120u * 4u, 240u);
+        LP_EXPECT_TRUE(stress_win.Create(hi, &d2d, ocr, std::move(opt), nullptr).ok());
+        // Ctrl+A triggers OCR when not yet ready, then immediately destroy mid-flight!
+        ::SendMessageW(stress_win.Hwnd(), WM_KEYDOWN, 'A', 0);
+        stress_win.Destroy();
+        PumpMessages();
+    }
+    ocr->Unload();
+
+    // 5. Verify native WIC PNG export writes a valid PNG signature
+    wchar_t tmp_dir[MAX_PATH]{};
+    const DWORD n = ::GetTempPathW(MAX_PATH, tmp_dir);
+    LP_EXPECT_TRUE(n > 0 && n < MAX_PATH);
+    const std::wstring png_path = std::wstring(tmp_dir) + L"LivePin_TestExport.png";
+    std::vector<uint8_t> png_bgra(64u * 48u * 4u, 180u);
+    LP_EXPECT_TRUE(livepin::SaveBgraImageToPngFile(png_path, png_bgra.data(), 64, 48, 64 * 4).ok());
+    HANDLE pf = ::CreateFileW(png_path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    LP_EXPECT_TRUE(pf != INVALID_HANDLE_VALUE);
+    if (pf != INVALID_HANDLE_VALUE) {
+        uint8_t sig[8]{};
+        DWORD got = 0;
+        LP_EXPECT_TRUE(::ReadFile(pf, sig, 8, &got, nullptr) != FALSE && got == 8);
+        LP_EXPECT_EQ(sig[0], static_cast<uint8_t>(0x89));
+        LP_EXPECT_EQ(sig[1], static_cast<uint8_t>('P'));
+        LP_EXPECT_EQ(sig[2], static_cast<uint8_t>('N'));
+        LP_EXPECT_EQ(sig[3], static_cast<uint8_t>('G'));
+        ::CloseHandle(pf);
+    }
+    ::DeleteFileW(png_path.c_str());
 }
 
 }  // namespace

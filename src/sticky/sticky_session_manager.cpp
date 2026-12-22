@@ -23,14 +23,19 @@ Status StickySessionManager::Initialize(
     }
     hinstance_ = hinstance;
     notify_hwnd_ = notify_hwnd;
-    ocr_manager_.SetModelsDirectory(models_dir);
+    if (!ocr_manager_) {
+        ocr_manager_ = std::make_shared<OcrEngineManager>();
+    }
+    ocr_manager_->SetModelsDirectory(models_dir);
     initialized_ = true;
     return Status::Ok();
 }
 
 void StickySessionManager::Shutdown() noexcept {
     CloseAllSessions();
-    ocr_manager_.Unload();
+    if (ocr_manager_) {
+        ocr_manager_->Unload();
+    }
     d2d_shared_.Shutdown();
     notify_hwnd_ = nullptr;
     initialized_ = false;
@@ -74,7 +79,7 @@ Result<uint32_t> StickySessionManager::CreateFromRegion(
     Status st = sticky->Create(
         hinstance_,
         &d2d_shared_,
-        &ocr_manager_,
+        ocr_manager_,
         std::move(opts),
         [this](uint32_t sid, bool close_all) {
             if (notify_hwnd_ != nullptr && ::IsWindow(notify_hwnd_)) {
@@ -118,9 +123,9 @@ void StickySessionManager::CloseSession(uint32_t session_id) noexcept {
         "Closed LiveSticky session #%u (remaining=%u)",
         static_cast<unsigned>(session_id),
         static_cast<unsigned>(sessions_.size()));
-    if (sessions_.empty()) {
+    if (sessions_.empty() && ocr_manager_) {
         // Reclaim OCR runtime memory cleanly when all sticky cards are closed!
-        ocr_manager_.Unload();
+        ocr_manager_->Unload();
     }
     NotifyStateChanged();
 }
@@ -133,7 +138,9 @@ void StickySessionManager::CloseAllSessions() noexcept {
         s->Destroy();
     }
     sessions_.clear();
-    ocr_manager_.Unload();
+    if (ocr_manager_) {
+        ocr_manager_->Unload();
+    }
     LIVEPIN_LOG_INFO("Sticky", "Closed all LiveSticky sessions");
     NotifyStateChanged();
 }

@@ -2,9 +2,15 @@ cmake_minimum_required(VERSION 3.20)
 
 project(
     LivePin
-    VERSION 0.1.0
+    VERSION 1.3.2
     DESCRIPTION "High-Performance Native Dynamic Screen Productivity Utility for Windows"
     LANGUAGES C CXX
+)
+
+configure_file(
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/livepin/version.h.in
+    ${CMAKE_CURRENT_BINARY_DIR}/generated/include/livepin/version.h
+    @ONLY
 )
 
 option(LIVEPIN_BUILD_TESTS "Build CTest unit test suite" ON)
@@ -25,13 +31,20 @@ if(MINGW AND CMAKE_C_COMPILER MATCHES " ")
         OUTPUT_VARIABLE LIVEPIN_SHORT_CC
         OUTPUT_STRIP_TRAILING_WHITESPACE
     )
-    if(LIVEPIN_SHORT_CC)
+    if(LIVEPIN_SHORT_CC AND NOT LIVEPIN_SHORT_CC MATCHES " ")
         file(TO_CMAKE_PATH "${LIVEPIN_SHORT_CC}" LIVEPIN_SHORT_CC_CMAKE)
         set(CMAKE_RC_FLAGS "${CMAKE_RC_FLAGS} --use-temp-file --preprocessor=${LIVEPIN_SHORT_CC_CMAKE}")
+    else()
+        set(CMAKE_RC_FLAGS "${CMAKE_RC_FLAGS} --use-temp-file --preprocessor=gcc.exe")
     endif()
 endif()
 
 add_library(livepin_build_flags INTERFACE)
+target_include_directories(
+    livepin_build_flags
+    INTERFACE
+        ${CMAKE_CURRENT_BINARY_DIR}/generated/include
+)
 target_compile_definitions(
     livepin_build_flags
     INTERFACE
@@ -141,6 +154,8 @@ target_link_libraries(
         dwrite
         dwmapi
         ole32
+        windowscodecs
+        uuid
         user32
         gdi32
 )
@@ -218,6 +233,8 @@ target_link_libraries(
         dwrite
         dwmapi
         ole32
+        windowscodecs
+        uuid
         user32
         gdi32
 )
@@ -251,6 +268,7 @@ target_link_libraries(
         livepin_build_flags
         shell32
         comctl32
+        comdlg32
         imm32
         gdi32
         user32

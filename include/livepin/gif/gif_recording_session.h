@@ -75,41 +75,51 @@ public:
     CaptureBackend Backend() const noexcept { return backend_; }
 
 private:
+    // Heap-owned state shared with capture & encode worker threads so even if
+    // JoinThreads() encounters an extreme timeout and detaches, workers never UAF.
+    struct SharedState {
+        PhysicalRect region;
+        GifConfig config;
+        std::wstring output_path;
+        HWND notify_hwnd = nullptr;
+        UINT completion_msg = 0;
+        CaptureBackend backend = CaptureBackend::kGdiBitBlt;
+        uint64_t max_output_bytes = 25u * 1024u * 1024u;
+
+        std::unique_ptr<IScreenCapturer> capturer;
+        SpscFrameRing ring;
+        UniqueKernelHandle frame_ready_event;
+        LARGE_INTEGER qpc_freq{};
+        LARGE_INTEGER qpc_start{};
+
+        std::atomic<bool> stop_requested{false};
+        std::atomic<bool> cancel_requested{false};
+        std::atomic<bool> capture_done{false};
+        std::atomic<uint32_t> frames_captured{0};
+        std::atomic<uint32_t> frames_dropped{0};
+        std::atomic<uint32_t> last_timestamp_ms{0};
+        std::atomic<uint32_t> stop_request_ms{0};
+        std::atomic<bool> size_limit_hit{false};
+        std::atomic<bool> duration_limit_hit{false};
+
+        SrwLock result_lock;
+        GifRecordingResult result;
+
+        uint32_t NowMs() const noexcept;
+    };
+
     static DWORD WINAPI CaptureThreadProc(LPVOID param) noexcept;
     static DWORD WINAPI EncodeThreadProc(LPVOID param) noexcept;
-    void RunCapture() noexcept;
-    void RunEncode() noexcept;
-    uint32_t NowMs() const noexcept;
+    static void RunCapture(const std::shared_ptr<SharedState>& st) noexcept;
+    static void RunEncode(const std::shared_ptr<SharedState>& st) noexcept;
     void JoinThreads() noexcept;
 
-    PhysicalRect region_;
-    GifConfig config_;
-    std::wstring output_path_;
-    HWND notify_hwnd_ = nullptr;
-    UINT completion_msg_ = 0;
+    std::shared_ptr<SharedState> state_;
     CaptureBackend backend_ = CaptureBackend::kGdiBitBlt;
-
-    std::unique_ptr<IScreenCapturer> capturer_;
-    SpscFrameRing ring_;
     UniqueKernelHandle capture_thread_;
     UniqueKernelHandle encode_thread_;
-    UniqueKernelHandle frame_ready_event_;
-    LARGE_INTEGER qpc_freq_{};
-    LARGE_INTEGER qpc_start_{};
-
-    std::atomic<bool> stop_requested_{false};
-    std::atomic<bool> cancel_requested_{false};
-    std::atomic<bool> capture_done_{false};
-    std::atomic<uint32_t> frames_captured_{0};
-    std::atomic<uint32_t> frames_dropped_{0};
-    std::atomic<uint32_t> last_timestamp_ms_{0};
-    std::atomic<uint32_t> stop_request_ms_{0};
-    std::atomic<bool> size_limit_hit_{false};
-    std::atomic<bool> duration_limit_hit_{false};
-    uint64_t max_output_bytes_ = 25u * 1024u * 1024u;
     uint64_t max_output_bytes_override_ = 0;
     bool active_ = false;
-    GifRecordingResult result_;
 };
 
 }  // namespace livepin

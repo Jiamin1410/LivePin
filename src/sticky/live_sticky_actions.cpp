@@ -51,33 +51,57 @@ void LiveStickyWindow::TriggerTextExtraction() noexcept {
     if (ocr_running_) {
         return;
     }
-    if (ocr_manager_ == nullptr) {
+    if (!ocr_manager_) {
         ShowBannerStatus(L"OCR \u5F15\u64CE\u672A\u521D\u59CB\u5316");
         return;
     }
     if (ocr_thread_.IsValid()) {
-        ::WaitForSingleObject(ocr_thread_.Get(), 1000);
+        (void)::WaitForSingleObject(ocr_thread_.Get(), 0);
         ocr_thread_.Reset();
     }
+
+    auto job = std::make_shared<OcrJobState>();
+    job->ocr_manager = ocr_manager_;
+    job->image_bgra = image_bgra_;
+    job->width = img_w_;
+    job->height = img_h_;
+    job->target_hwnd = hwnd_.Get();
+
+    auto* thread_arg = new std::shared_ptr<OcrJobState>(job);
     ocr_running_ = true;
+    active_ocr_job_ = job;
     ShowBannerStatus(L"\u6B63\u5728\u79BB\u7EBF\u63D0\u53D6\u6587\u5B57\u2026", 8000);
-    ocr_thread_.Reset(::CreateThread(nullptr, 0, &LiveStickyWindow::OcrWorkerProc, this, 0, nullptr));
+    ocr_thread_.Reset(::CreateThread(nullptr, 0, &LiveStickyWindow::OcrWorkerProc, thread_arg, 0, nullptr));
     if (!ocr_thread_.IsValid()) {
+        delete thread_arg;
+        active_ocr_job_.reset();
         ocr_running_ = false;
         ShowBannerStatus(L"\u542F\u52A8\u8BC6\u5B57\u7EBF\u7A0B\u5931\u8D25");
     }
 }
 
 DWORD WINAPI LiveStickyWindow::OcrWorkerProc(LPVOID param) noexcept {
-    auto* self = static_cast<LiveStickyWindow*>(param);
-    auto res = self->ocr_manager_->Recognize(
-        self->image_bgra_.data(), self->img_w_, self->img_h_, self->img_w_ * 4);
-    {
-        ScopedSrwLock g(self->result_lock_);
-        self->async_ocr_result_ = std::move(res);
+    std::unique_ptr<std::shared_ptr<OcrJobState>> holder(static_cast<std::shared_ptr<OcrJobState>*>(param));
+    if (!holder || !(*holder)) {
+        return 0;
     }
-    if (!self->cancel_workers_.load(std::memory_order_acquire) && self->hwnd_.IsValid()) {
-        ::PostMessageW(self->hwnd_.Get(), kMsgOcrCompleted, 0, 0);
+    std::shared_ptr<OcrJobState> job = std::move(*holder);
+    if (job->cancelled.load(std::memory_order_acquire) || !job->ocr_manager) {
+        return 0;
+    }
+
+    auto res = job->ocr_manager->Recognize(
+        job->image_bgra.data(), job->width, job->height, job->width * 4);
+    if (job->cancelled.load(std::memory_order_acquire)) {
+        return 0;
+    }
+    {
+        ScopedSrwLock g(job->lock);
+        job->result = std::move(res);
+    }
+    if (!job->cancelled.load(std::memory_order_acquire) &&
+        job->target_hwnd != nullptr && ::IsWindow(job->target_hwnd)) {
+        ::PostMessageW(job->target_hwnd, kMsgOcrCompleted, 0, 0);
     }
     return 0;
 }

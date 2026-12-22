@@ -1,16 +1,21 @@
 #include "livepin/app/application.h"
 
 #include <commctrl.h>
+#include <commdlg.h>
 #include <shellapi.h>
 
 #include <cinttypes>
 #include <cstdio>
+#include <vector>
 
 #include "livepin/core/utf8.h"
+#include "livepin/gif/screen_capturer.h"
 #include "livepin/platform/autostart.h"
 #include "livepin/platform/crash_handler.h"
 #include "livepin/platform/logger.h"
 #include "livepin/platform/win32_dpi.h"
+#include "livepin/sticky/sticky_clipboard.h"
+#include "livepin/version.h"
 
 namespace livepin {
 namespace {
@@ -199,7 +204,8 @@ Status Application::Initialize(HINSTANCE hinstance, const AppLaunchOptions& opti
     const PhysicalRect virtual_bounds = ComputeVirtualDesktopBounds(monitors.data(), monitors.size());
     LIVEPIN_LOG_INFO(
         "App",
-        "LivePin v1.0.0 starting (monitors=%u, virtual_desktop=%dx%d @ %d,%d)",
+        "LivePin v%s starting (monitors=%u, virtual_desktop=%dx%d @ %d,%d)",
+        LIVEPIN_VERSION_STRING,
         static_cast<unsigned>(monitors.size()),
         static_cast<int>(virtual_bounds.width),
         static_cast<int>(virtual_bounds.height),
@@ -470,6 +476,14 @@ void Application::OnSelectionCompleted(const SelectionOutcome& outcome) {
             action_name = "LiveSticky";
             action_cn = L"活贴纸截图 (M4 接入)";
             break;
+        case SelectorAction::kConfirmCopyImage:
+            action_name = "CopyImage";
+            action_cn = L"直接复制截图";
+            break;
+        case SelectorAction::kConfirmSaveImage:
+            action_name = "SaveImage";
+            action_cn = L"保存截图为 PNG";
+            break;
         default:
             break;
     }
@@ -512,6 +526,65 @@ void Application::OnSelectionCompleted(const SelectionOutcome& outcome) {
             tray_controller_.ShowBalloonNotification(
                 L"活贴纸创建失败",
                 Utf8ToWideLossy(sticky_res.status().message));
+        }
+        return;
+    }
+    if (outcome.action == SelectorAction::kConfirmCopyImage ||
+        outcome.action == SelectorAction::kConfirmSaveImage) {
+        const PhysicalRect& rect = outcome.selection_rect;
+        auto capturer = CreateScreenCapturer(rect, true);
+        if (!capturer) {
+            tray_controller_.ShowBalloonNotification(L"截图失败", L"无法初始化屏幕采集器");
+            return;
+        }
+        std::vector<uint8_t> pixels(static_cast<size_t>(rect.width) * static_cast<size_t>(rect.height) * 4u, 0);
+        const Status cap_st = capturer->CaptureInto(pixels.data(), rect.width * 4);
+        if (!cap_st.ok()) {
+            tray_controller_.ShowBalloonNotification(L"截图失败", Utf8ToWideLossy(cap_st.message));
+            return;
+        }
+
+        if (outcome.action == SelectorAction::kConfirmCopyImage) {
+            const Status cb_st = WriteStickyImageToClipboard(
+                host_hwnd_.Get(), pixels.data(), rect.width, rect.height, rect.width * 4);
+            if (cb_st.ok()) {
+                tray_controller_.ShowBalloonNotification(L"截图已复制", L"选区图片已写入剪贴板，可直接 Ctrl+V 粘贴");
+            } else {
+                tray_controller_.ShowBalloonNotification(L"复制失败", Utf8ToWideLossy(cb_st.message));
+            }
+            return;
+        }
+
+        SYSTEMTIME st{};
+        ::GetLocalTime(&st);
+        wchar_t file_buf[MAX_PATH]{};
+        std::swprintf(
+            file_buf,
+            MAX_PATH,
+            L"LivePin_%04u%02u%02u_%02u%02u%02u.png",
+            static_cast<unsigned>(st.wYear),
+            static_cast<unsigned>(st.wMonth),
+            static_cast<unsigned>(st.wDay),
+            static_cast<unsigned>(st.wHour),
+            static_cast<unsigned>(st.wMinute),
+            static_cast<unsigned>(st.wSecond));
+
+        OPENFILENAMEW ofn{};
+        ofn.lStructSize = sizeof(ofn);
+        ofn.hwndOwner = host_hwnd_.Get();
+        ofn.lpstrFilter = L"PNG \u56FE\u7247 (*.png)\0*.png\0\u6240\u6709\u6587\u4EF6 (*.*)\0*.*\0";
+        ofn.lpstrFile = file_buf;
+        ofn.nMaxFile = MAX_PATH;
+        ofn.lpstrDefExt = L"png";
+        ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+        if (::GetSaveFileNameW(&ofn)) {
+            const Status save_st = SaveBgraImageToPngFile(
+                file_buf, pixels.data(), rect.width, rect.height, rect.width * 4);
+            if (save_st.ok()) {
+                tray_controller_.ShowBalloonNotification(L"截图已保存", file_buf);
+            } else {
+                tray_controller_.ShowBalloonNotification(L"保存失败", Utf8ToWideLossy(save_st.message));
+            }
         }
         return;
     }
@@ -601,8 +674,42 @@ void Application::OpenSettingsWindow() {
 }
 
 bool Application::ApplyAndSaveConfiguration(const AppConfig& next_config) {
+    // Test-register new hotkeys BEFORE persisting so conflicts are caught and rolled back cleanly.
+    const bool hotkeys_ok = hotkey_manager_.ApplyConfig(next_config.hotkeys);
+    if (!hotkeys_ok) {
+        std::wstring conflicts;
+        for (const auto& entry : hotkey_manager_.Entries()) {
+            if (entry.binding.IsValid() && !entry.registered) {
+                if (!conflicts.empty()) conflicts += L"\n";
+                conflicts += L"  \u2022 ";
+                switch (entry.action) {
+                    case HotkeyAction::kRegionSelect: conflicts += L"\u667A\u80FD\u6846\u9009"; break;
+                    case HotkeyAction::kLiveSticky: conflicts += L"\u622A\u56FE"; break;
+                    case HotkeyAction::kLivePip: conflicts += L"\u5C40\u90E8\u753B\u4E2D\u753B"; break;
+                    case HotkeyAction::kInstantGif: conflicts += L"\u6781\u901F\u5F55 GIF"; break;
+                }
+                conflicts += L" (" + Utf8ToWideLossy(FormatHotkeyChord(entry.binding)) + L")";
+            }
+        }
+        // Keep hotkeys suspended while SettingsWindow remains open for re-recording;
+        // on_close_ will automatically restore previous config_.hotkeys if user cancels.
+        hotkey_manager_.UnregisterAll();
+
+        const std::wstring msg =
+            L"\u4EE5\u4E0B\u5FEB\u6377\u952E\u5DF2\u88AB\u7CFB\u7EDF\u6216\u5176\u4ED6\u8F6F\u4EF6\u5360\u7528\uFF0C\u672A\u4FDD\u5B58\u66F4\u6539\uFF1A\n\n" +
+            conflicts +
+            L"\n\n\u8BF7\u70B9\u51FB\u5BF9\u5E94\u8F93\u5165\u6846\u91CD\u65B0\u5F55\u5236\u5176\u4ED6\u7EC4\u5408\u952E\u3002";
+        ::MessageBoxW(
+            settings_window_.Hwnd(),
+            msg.c_str(),
+            L"LivePin \u5FEB\u6377\u952E\u51B2\u7A81",
+            MB_ICONWARNING | MB_OK);
+        return false;
+    }
+
     const Status save_st = SaveAppConfigToFileAtomic(config_path_, next_config);
     if (!save_st.ok()) {
+        hotkey_manager_.UnregisterAll();
         LIVEPIN_LOG_WARN("App", "Failed to save config: %s", save_st.message.c_str());
         ::MessageBoxW(
             settings_window_.Hwnd(),
@@ -614,7 +721,6 @@ bool Application::ApplyAndSaveConfiguration(const AppConfig& next_config) {
 
     config_ = next_config;
     Logger::Instance().SetMinLevel(ParseLogLevel(config_.log_level));
-    hotkey_manager_.ApplyConfig(config_.hotkeys);
     tray_controller_.UpdateHotkeyStatus(hotkey_manager_.Entries());
 
     const Status auto_st = SetWindowsAutostartEnabled(config_.start_with_windows);

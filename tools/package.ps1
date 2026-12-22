@@ -10,13 +10,22 @@
     If set, packages the existing Release build without re-running build.ps1.
 #>
 param(
-    [string]$Version = "1.0.0",
+    [string]$Version = "",
     [switch]$IncludeOcrModels,
     [switch]$SkipBuild
 )
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    $cmakeText = Get-Content (Join-Path $RepoRoot "CMakeLists.txt") -Raw
+    if ($cmakeText -match 'VERSION\s+(\d+\.\d+\.\d+)') {
+        $Version = $Matches[1]
+    } else {
+        throw "Could not auto-detect version from CMakeLists.txt; pass -Version explicitly."
+    }
+}
 
 # Ensure MinGW & CMake toolchains are on PATH
 foreach ($dir in @("C:\Program Files\mingw64\bin", "C:\Program Files\CMake\bin")) {

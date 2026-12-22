@@ -14,6 +14,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -58,7 +59,7 @@ public:
     Status Create(
         HINSTANCE hinstance,
         D2dSharedResources* d2d_shared,
-        OcrEngineManager* ocr_manager,
+        std::shared_ptr<OcrEngineManager> ocr_manager,
         StickyCreateOptions options,
         CloseCallback on_close);
 
@@ -146,10 +147,21 @@ private:
     PhysicalRect CurrentMonitorWorkArea() const noexcept;
     float ScaleDip(float dip) const noexcept;
 
+    struct OcrJobState {
+        std::shared_ptr<OcrEngineManager> ocr_manager;
+        std::vector<uint8_t> image_bgra;
+        int32_t width = 0;
+        int32_t height = 0;
+        HWND target_hwnd = nullptr;
+        std::atomic<bool> cancelled{false};
+        SrwLock lock;
+        Result<OcrDocument> result = Result<OcrDocument>::Err(ErrorCode::kNotFound, "");
+    };
+
     uint32_t session_id_ = 0;
     HINSTANCE hinstance_ = nullptr;
     D2dSharedResources* d2d_shared_ = nullptr;
-    OcrEngineManager* ocr_manager_ = nullptr;
+    std::shared_ptr<OcrEngineManager> ocr_manager_;
     CloseCallback on_close_;
 
     UniqueHwnd hwnd_;
@@ -195,11 +207,10 @@ private:
     bool ocr_running_ = false;
     TextSelection selection_;
 
-    // Worker handoff (protected by result_lock_)
-    SrwLock result_lock_;
-    Result<OcrDocument> async_ocr_result_ = Result<OcrDocument>::Err(ErrorCode::kNotFound, "");
+    // Detached-safe worker handoff: worker thread owns a shared_ptr<OcrJobState>
+    // and never touches `this`, eliminating UAF even if closed mid-inference.
+    std::shared_ptr<OcrJobState> active_ocr_job_;
     UniqueKernelHandle ocr_thread_;
-    std::atomic<bool> cancel_workers_{false};
 
     // Transient status pill
     std::wstring status_text_;

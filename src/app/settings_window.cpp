@@ -11,6 +11,7 @@
 
 #include "livepin/core/utf8.h"
 #include "livepin/platform/win32_dpi.h"
+#include "livepin/version.h"
 
 namespace livepin {
 namespace {
@@ -312,7 +313,7 @@ Status SettingsWindow::Show(
     card_brush_.Reset(::CreateSolidBrush(kColCard));
 
     HWND hwnd = ::CreateWindowExW(
-        ex_style, kSettingsWndClass, L"LivePin \u8BBE\u7F6E\u4E2D\u5FC3 (v1.3.1)", style,
+        ex_style, kSettingsWndClass, L"LivePin \u8BBE\u7F6E\u4E2D\u5FC3 (v" LIVEPIN_VERSION_WSTRING L")", style,
         win_x, win_y, win_w, win_h, owner_hwnd, nullptr, hinstance_, this);
     if (hwnd == nullptr) {
         ReleaseThemeResources();

@@ -241,6 +241,17 @@ void TestLiveCaptureSessionAndMultiFormatClipboard() {
     LP_EXPECT_TRUE(std::memcmp(cb_res.gif_bytes.data(), "GIF89a", 6u) == 0);
     LP_EXPECT_EQ(cb_res.gif_bytes.back(), static_cast<uint8_t>(0x3Bu));
     ::DeleteFileW(cb_path.c_str());
+
+    // 4. Rapid start + immediate Cancel/Destroy stress test (must never deadlock or UAF)
+    for (int i = 0; i < 6; ++i) {
+        const std::wstring cancel_path = dir_res.value() + L"\\TestRun_CancelStress.gif";
+        livepin::GifRecordingSession s;
+        LP_EXPECT_TRUE(s.Start(region, cfg, cancel_path, nullptr, 0).ok());
+        ::Sleep(25);
+        s.Cancel();
+        // Destructor joins/detaches safely without writing a file
+        ::DeleteFileW(cancel_path.c_str());
+    }
 }
 
 }  // namespace

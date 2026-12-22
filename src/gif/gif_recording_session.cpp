@@ -56,6 +56,16 @@ UniqueKernelHandle CreatePrecisionTimer() noexcept {
 
 }  // namespace
 
+uint32_t GifRecordingSession::SharedState::NowMs() const noexcept {
+    if (qpc_freq.QuadPart <= 0) {
+        return 0;
+    }
+    LARGE_INTEGER now{};
+    ::QueryPerformanceCounter(&now);
+    const int64_t ticks = std::max<int64_t>(0, now.QuadPart - qpc_start.QuadPart);
+    return static_cast<uint32_t>((ticks * 1000LL) / qpc_freq.QuadPart);
+}
+
 GifRecordingSession::~GifRecordingSession() noexcept {
     Cancel();
     JoinThreads();
@@ -74,152 +84,167 @@ Status GifRecordingSession::Start(
         return Status::Error(ErrorCode::kInvalidArgument, "Invalid region or output path for GIF recording");
     }
 
-    region_ = region;
-    config_ = config;
-    config_.target_fps = std::clamp(config_.target_fps, 5, 30);
-    config_.max_file_size_mb = std::clamp(config_.max_file_size_mb, 1, 200);
-    max_output_bytes_ = (max_output_bytes_override_ > 0)
+    auto st = std::make_shared<SharedState>();
+    st->region = region;
+    st->config = config;
+    st->config.target_fps = std::clamp(st->config.target_fps, 5, 30);
+    st->config.max_file_size_mb = std::clamp(st->config.max_file_size_mb, 1, 200);
+    st->max_output_bytes = (max_output_bytes_override_ > 0)
         ? max_output_bytes_override_
-        : (static_cast<uint64_t>(config_.max_file_size_mb) * 1024u * 1024u);
-    output_path_ = output_path;
-    notify_hwnd_ = notify_hwnd;
-    completion_msg_ = completion_msg;
-    result_ = GifRecordingResult{};
+        : (static_cast<uint64_t>(st->config.max_file_size_mb) * 1024u * 1024u);
+    st->output_path = output_path;
+    st->notify_hwnd = notify_hwnd;
+    st->completion_msg = completion_msg;
 
-    capturer_ = CreateScreenCapturer(region_, false);
-    if (!capturer_) {
+    st->capturer = CreateScreenCapturer(st->region, false);
+    if (!st->capturer) {
         return Status::Error(ErrorCode::kSystemApiFailure, "Failed to initialize screen capturer");
     }
-    backend_ = capturer_->Backend();
+    st->backend = st->capturer->Backend();
+    backend_ = st->backend;
 
-    const size_t frame_bytes = static_cast<size_t>(region_.width) * static_cast<size_t>(region_.height) * 4u;
-    if (!ring_.Initialize(7u, frame_bytes)) {  // 6 usable frame slots
-        capturer_.reset();
+    const size_t frame_bytes = static_cast<size_t>(st->region.width) * static_cast<size_t>(st->region.height) * 4u;
+    // Dynamic ring slot budget (cap ~48 MiB, 3..7 slots) to keep 4K captures lightweight.
+    constexpr size_t kRingBudgetBytes = 48u * 1024u * 1024u;
+    const size_t slot_count = std::clamp<size_t>(
+        (frame_bytes > 0) ? (kRingBudgetBytes / frame_bytes) : 7u,
+        3u,
+        7u);
+    if (!st->ring.Initialize(slot_count, frame_bytes)) {
         return Status::Error(ErrorCode::kSystemApiFailure, "Failed to allocate SPSC GIF frame ring");
     }
 
-    frame_ready_event_.Reset(::CreateEventW(nullptr, FALSE, FALSE, nullptr));
-    if (!frame_ready_event_.IsValid()) {
-        capturer_.reset();
+    st->frame_ready_event.Reset(::CreateEventW(nullptr, FALSE, FALSE, nullptr));
+    if (!st->frame_ready_event.IsValid()) {
         return Status::Error(ErrorCode::kSystemApiFailure, "CreateEventW failed", ::GetLastError());
     }
 
-    stop_requested_.store(false, std::memory_order_relaxed);
-    cancel_requested_.store(false, std::memory_order_relaxed);
-    capture_done_.store(false, std::memory_order_relaxed);
-    frames_captured_.store(0, std::memory_order_relaxed);
-    frames_dropped_.store(0, std::memory_order_relaxed);
-    last_timestamp_ms_.store(0, std::memory_order_relaxed);
-    stop_request_ms_.store(0, std::memory_order_relaxed);
-    size_limit_hit_.store(false, std::memory_order_relaxed);
-    duration_limit_hit_.store(false, std::memory_order_relaxed);
+    ::QueryPerformanceFrequency(&st->qpc_freq);
+    ::QueryPerformanceCounter(&st->qpc_start);
 
-    ::QueryPerformanceFrequency(&qpc_freq_);
-    ::QueryPerformanceCounter(&qpc_start_);
+    state_ = st;
 
-    encode_thread_.Reset(::CreateThread(nullptr, 0, &GifRecordingSession::EncodeThreadProc, this, 0, nullptr));
+    auto* enc_arg = new std::shared_ptr<SharedState>(st);
+    encode_thread_.Reset(::CreateThread(nullptr, 0, &GifRecordingSession::EncodeThreadProc, enc_arg, 0, nullptr));
     if (!encode_thread_.IsValid()) {
-        frame_ready_event_.Reset();
-        capturer_.reset();
+        delete enc_arg;
+        state_.reset();
         return Status::Error(ErrorCode::kSystemApiFailure, "Failed to spawn GIF encode thread", ::GetLastError());
     }
 
-    capture_thread_.Reset(::CreateThread(nullptr, 0, &GifRecordingSession::CaptureThreadProc, this, 0, nullptr));
+    auto* cap_arg = new std::shared_ptr<SharedState>(st);
+    capture_thread_.Reset(::CreateThread(nullptr, 0, &GifRecordingSession::CaptureThreadProc, cap_arg, 0, nullptr));
     if (!capture_thread_.IsValid()) {
-        capture_done_.store(true, std::memory_order_release);
-        cancel_requested_.store(true, std::memory_order_release);
-        ::SetEvent(frame_ready_event_.Get());
+        delete cap_arg;
+        st->capture_done.store(true, std::memory_order_release);
+        st->cancel_requested.store(true, std::memory_order_release);
+        ::SetEvent(st->frame_ready_event.Get());
         JoinThreads();
-        capturer_.reset();
         return Status::Error(ErrorCode::kSystemApiFailure, "Failed to spawn GIF capture thread", ::GetLastError());
     }
 
     active_ = true;
     LIVEPIN_LOG_INFO(
         "GIF",
-        "Started Instant GIF recording (%dx%d @ %dfps, backend=%s)",
-        static_cast<int>(region_.width),
-        static_cast<int>(region_.height),
-        static_cast<int>(config_.target_fps),
-        backend_ == CaptureBackend::kDxgiDuplication ? "DXGI" : "GDI");
+        "Started Instant GIF recording (%dx%d @ %dfps, ring=%zu slots, backend=%s)",
+        static_cast<int>(st->region.width),
+        static_cast<int>(st->region.height),
+        static_cast<int>(st->config.target_fps),
+        slot_count,
+        st->backend == CaptureBackend::kDxgiDuplication ? "DXGI" : "GDI");
     return Status::Ok();
 }
 
 void GifRecordingSession::RequestStop() noexcept {
-    if (!active_) {
+    if (!active_ || !state_) {
         return;
     }
     uint32_t expected = 0;
-    (void)stop_request_ms_.compare_exchange_strong(expected, NowMs(), std::memory_order_acq_rel);
-    stop_requested_.store(true, std::memory_order_release);
+    (void)state_->stop_request_ms.compare_exchange_strong(expected, state_->NowMs(), std::memory_order_acq_rel);
+    state_->stop_requested.store(true, std::memory_order_release);
 }
 
 void GifRecordingSession::Cancel() noexcept {
-    if (!active_) {
+    if (!active_ || !state_) {
         return;
     }
-    cancel_requested_.store(true, std::memory_order_release);
-    stop_requested_.store(true, std::memory_order_release);
-    if (frame_ready_event_.IsValid()) {
-        ::SetEvent(frame_ready_event_.Get());
+    state_->cancel_requested.store(true, std::memory_order_release);
+    state_->stop_requested.store(true, std::memory_order_release);
+    if (state_->frame_ready_event.IsValid()) {
+        ::SetEvent(state_->frame_ready_event.Get());
     }
 }
 
 void GifRecordingSession::JoinThreads() noexcept {
+    bool all_joined = true;
     if (capture_thread_.IsValid()) {
-        ::WaitForSingleObject(capture_thread_.Get(), 5000);
+        const DWORD rc = ::WaitForSingleObject(capture_thread_.Get(), 5000);
+        if (rc != WAIT_OBJECT_0) {
+            all_joined = false;
+            LIVEPIN_LOG_WARN("GIF", "Capture thread wait timed out (rc=%lu); detaching shared state safely", static_cast<unsigned long>(rc));
+        }
         capture_thread_.Reset();
     }
     if (encode_thread_.IsValid()) {
-        ::WaitForSingleObject(encode_thread_.Get(), 10000);
+        const DWORD rc = ::WaitForSingleObject(encode_thread_.Get(), 10000);
+        if (rc != WAIT_OBJECT_0) {
+            all_joined = false;
+            LIVEPIN_LOG_WARN("GIF", "Encode thread wait timed out (rc=%lu); detaching shared state safely", static_cast<unsigned long>(rc));
+        }
         encode_thread_.Reset();
     }
-    capturer_.reset();
-    frame_ready_event_.Reset();
+    if (all_joined && state_) {
+        state_->capturer.reset();
+        state_->frame_ready_event.Reset();
+    }
     active_ = false;
 }
 
 GifRecordingResult GifRecordingSession::TakeResult() noexcept {
     JoinThreads();
-    return std::move(result_);
+    GifRecordingResult out;
+    if (state_) {
+        {
+            ScopedSrwLock g(state_->result_lock);
+            out = std::move(state_->result);
+        }
+        state_.reset();  // Releases ring buffer memory immediately when workers have exited
+    }
+    return out;
 }
 
 double GifRecordingSession::ElapsedSeconds() const noexcept {
-    if (!active_ || qpc_freq_.QuadPart <= 0) {
+    if (!active_ || !state_ || state_->qpc_freq.QuadPart <= 0) {
         return 0.0;
     }
-    return static_cast<double>(NowMs()) / 1000.0;
-}
-
-uint32_t GifRecordingSession::NowMs() const noexcept {
-    if (qpc_freq_.QuadPart <= 0) {
-        return 0;
-    }
-    LARGE_INTEGER now{};
-    ::QueryPerformanceCounter(&now);
-    const int64_t ticks = std::max<int64_t>(0, now.QuadPart - qpc_start_.QuadPart);
-    return static_cast<uint32_t>((ticks * 1000LL) / qpc_freq_.QuadPart);
+    return static_cast<double>(state_->NowMs()) / 1000.0;
 }
 
 DWORD WINAPI GifRecordingSession::CaptureThreadProc(LPVOID param) noexcept {
-    static_cast<GifRecordingSession*>(param)->RunCapture();
+    std::unique_ptr<std::shared_ptr<SharedState>> holder(static_cast<std::shared_ptr<SharedState>*>(param));
+    if (holder && *holder) {
+        RunCapture(*holder);
+    }
     return 0;
 }
 
 DWORD WINAPI GifRecordingSession::EncodeThreadProc(LPVOID param) noexcept {
-    static_cast<GifRecordingSession*>(param)->RunEncode();
+    std::unique_ptr<std::shared_ptr<SharedState>> holder(static_cast<std::shared_ptr<SharedState>*>(param));
+    if (holder && *holder) {
+        RunEncode(*holder);
+    }
     return 0;
 }
 
-void GifRecordingSession::RunCapture() noexcept {
-    const int32_t stride = region_.width * 4;
-    const bool need_overlay = config_.draw_cursor || config_.draw_click_ripple;
+void GifRecordingSession::RunCapture(const std::shared_ptr<SharedState>& st) noexcept {
+    const int32_t stride = st->region.width * 4;
+    const bool need_overlay = st->config.draw_cursor || st->config.draw_click_ripple;
 
     UniqueMemoryDc overlay_dc;
     UniqueBitmap overlay_bmp;
     uint8_t* overlay_bits = nullptr;
     CursorOverlayPainter painter;
-    painter.Configure(config_.draw_cursor, config_.draw_click_ripple);
+    painter.Configure(st->config.draw_cursor, st->config.draw_click_ripple);
 
     if (need_overlay) {
         ScopedWindowDc sdc(nullptr);
@@ -227,8 +252,8 @@ void GifRecordingSession::RunCapture() noexcept {
             overlay_dc.Reset(::CreateCompatibleDC(sdc.Get()));
             BITMAPINFO bmi{};
             bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-            bmi.bmiHeader.biWidth = region_.width;
-            bmi.bmiHeader.biHeight = -region_.height;
+            bmi.bmiHeader.biWidth = st->region.width;
+            bmi.bmiHeader.biHeight = -st->region.height;
             bmi.bmiHeader.biPlanes = 1;
             bmi.bmiHeader.biBitCount = 32;
             bmi.bmiHeader.biCompression = BI_RGB;
@@ -239,58 +264,57 @@ void GifRecordingSession::RunCapture() noexcept {
     }
 
     UniqueKernelHandle timer = CreatePrecisionTimer();
-    const double frame_interval_ms = 1000.0 / static_cast<double>(config_.target_fps);
+    const double frame_interval_ms = 1000.0 / static_cast<double>(st->config.target_fps);
     uint64_t tick_index = 0;
 
-    while (!stop_requested_.load(std::memory_order_acquire)) {
-        const uint32_t ts_ms = NowMs();
+    while (!st->stop_requested.load(std::memory_order_acquire)) {
+        const uint32_t ts_ms = st->NowMs();
         if (ts_ms >= kMaxDurationMs) {
-            duration_limit_hit_.store(true, std::memory_order_release);
+            st->duration_limit_hit.store(true, std::memory_order_release);
             uint32_t expected = 0;
-            (void)stop_request_ms_.compare_exchange_strong(expected, ts_ms, std::memory_order_acq_rel);
-            stop_requested_.store(true, std::memory_order_release);
+            (void)st->stop_request_ms.compare_exchange_strong(expected, ts_ms, std::memory_order_acq_rel);
+            st->stop_requested.store(true, std::memory_order_release);
             break;
         }
 
-        SpscFrameRing::Slot* slot = ring_.BeginWrite();
+        SpscFrameRing::Slot* slot = st->ring.BeginWrite();
         if (slot != nullptr) {
             const bool use_overlay_buf = (need_overlay && overlay_dc.IsValid() && overlay_bmp.IsValid() && overlay_bits != nullptr);
             uint8_t* target = use_overlay_buf ? overlay_bits : slot->pixels.data();
-            Status st = capturer_->CaptureInto(target, stride);
-            if (!st.ok() && capturer_->Backend() == CaptureBackend::kDxgiDuplication) {
-                // Seamless mid-session fallback to GDI if DXGI access is lost (e.g., UAC/mode switch).
-                LIVEPIN_LOG_WARN("GIF", "DXGI capture lost (%s); switching to GDI fallback", st.message.c_str());
-                auto gdi = CreateScreenCapturer(region_, true);
+            Status cap_st = st->capturer->CaptureInto(target, stride);
+            if (!cap_st.ok() && st->capturer->Backend() == CaptureBackend::kDxgiDuplication) {
+                LIVEPIN_LOG_WARN("GIF", "DXGI capture lost (%s); switching to GDI fallback", cap_st.message.c_str());
+                auto gdi = CreateScreenCapturer(st->region, true);
                 if (gdi) {
-                    capturer_ = std::move(gdi);
-                    backend_ = CaptureBackend::kGdiBitBlt;
-                    st = capturer_->CaptureInto(target, stride);
+                    st->capturer = std::move(gdi);
+                    st->backend = CaptureBackend::kGdiBitBlt;
+                    cap_st = st->capturer->CaptureInto(target, stride);
                 }
             }
 
-            if (st.ok()) {
+            if (cap_st.ok()) {
                 if (use_overlay_buf) {
                     HGDIOBJ old_bmp = ::SelectObject(overlay_dc.Get(), overlay_bmp.Get());
-                    painter.Paint(overlay_dc.Get(), region_, ts_ms);
+                    painter.Paint(overlay_dc.Get(), st->region, ts_ms);
                     ::SelectObject(overlay_dc.Get(), old_bmp);
                     ::GdiFlush();
                     std::memcpy(slot->pixels.data(), overlay_bits, slot->pixels.size());
                 }
                 slot->timestamp_ms = ts_ms;
-                ring_.CommitWrite();
-                frames_captured_.fetch_add(1u, std::memory_order_relaxed);
-                last_timestamp_ms_.store(ts_ms, std::memory_order_release);
-                ::SetEvent(frame_ready_event_.Get());
+                st->ring.CommitWrite();
+                st->frames_captured.fetch_add(1u, std::memory_order_relaxed);
+                st->last_timestamp_ms.store(ts_ms, std::memory_order_release);
+                ::SetEvent(st->frame_ready_event.Get());
             }
         } else {
-            frames_dropped_.fetch_add(1u, std::memory_order_relaxed);
+            st->frames_dropped.fetch_add(1u, std::memory_order_relaxed);
         }
 
         tick_index++;
         const double next_target_ms = static_cast<double>(tick_index) * frame_interval_ms;
-        const double now_ms = static_cast<double>(NowMs());
+        const double now_ms = static_cast<double>(st->NowMs());
         const double wait_ms = next_target_ms - now_ms;
-        if (wait_ms > 1.0 && !stop_requested_.load(std::memory_order_acquire)) {
+        if (wait_ms > 1.0 && !st->stop_requested.load(std::memory_order_acquire)) {
             if (timer.IsValid()) {
                 LARGE_INTEGER due{};
                 due.QuadPart = -static_cast<LONGLONG>(wait_ms * 10000.0);
@@ -303,87 +327,94 @@ void GifRecordingSession::RunCapture() noexcept {
         }
     }
 
-    capture_done_.store(true, std::memory_order_release);
-    ::SetEvent(frame_ready_event_.Get());
+    st->capture_done.store(true, std::memory_order_release);
+    ::SetEvent(st->frame_ready_event.Get());
 }
 
-void GifRecordingSession::RunEncode() noexcept {
-    gif_encoder_options opts{region_.width, region_.height, 0, max_output_bytes_};
+void GifRecordingSession::RunEncode(const std::shared_ptr<SharedState>& st) noexcept {
+    gif_encoder_options opts{st->region.width, st->region.height, 0, st->max_output_bytes};
     gif_encoder* enc = gif_encoder_create(&opts);
-    const int32_t stride = region_.width * 4;
+    const int32_t stride = st->region.width * 4;
 
+    GifRecordingResult local_res{};
     if (enc == nullptr) {
-        result_.success = false;
-        result_.error_message = "Failed to initialize GIF encoder";
+        local_res.success = false;
+        local_res.error_message = "Failed to initialize GIF encoder";
     }
 
     while (true) {
-        if (cancel_requested_.load(std::memory_order_acquire)) {
+        if (st->cancel_requested.load(std::memory_order_acquire)) {
             break;
         }
-        const SpscFrameRing::Slot* slot = ring_.BeginRead();
+        const SpscFrameRing::Slot* slot = st->ring.BeginRead();
         if (slot != nullptr) {
             if (enc != nullptr) {
                 const gif_result add_res = gif_encoder_add_frame(enc, slot->pixels.data(), stride, slot->timestamp_ms);
                 if (add_res == GIF_ERR_SIZE_LIMIT) {
-                    size_limit_hit_.store(true, std::memory_order_release);
+                    st->size_limit_hit.store(true, std::memory_order_release);
                     uint32_t expected = 0;
-                    (void)stop_request_ms_.compare_exchange_strong(expected, NowMs(), std::memory_order_acq_rel);
-                    stop_requested_.store(true, std::memory_order_release);
-                    ring_.EndRead();
+                    (void)st->stop_request_ms.compare_exchange_strong(expected, st->NowMs(), std::memory_order_acq_rel);
+                    st->stop_requested.store(true, std::memory_order_release);
+                    st->ring.EndRead();
                     break;
                 }
             }
-            ring_.EndRead();
+            st->ring.EndRead();
             continue;
         }
-        if (capture_done_.load(std::memory_order_acquire)) {
+        if (st->capture_done.load(std::memory_order_acquire)) {
             break;
         }
-        ::WaitForSingleObject(frame_ready_event_.Get(), 20);
+        ::WaitForSingleObject(st->frame_ready_event.Get(), 20);
     }
 
-    if (enc != nullptr && !cancel_requested_.load(std::memory_order_acquire)) {
-        const uint32_t end_ts = std::max(NowMs(), last_timestamp_ms_.load(std::memory_order_acquire) + 20u);
+    if (enc != nullptr && !st->cancel_requested.load(std::memory_order_acquire)) {
+        const uint32_t end_ts = std::max(st->NowMs(), st->last_timestamp_ms.load(std::memory_order_acquire) + 20u);
         const gif_result fin = gif_encoder_finish(enc, end_ts);
-        gif_encoder_stats st{};
-        gif_encoder_get_stats(enc, &st);
+        gif_encoder_stats stats{};
+        gif_encoder_get_stats(enc, &stats);
         size_t gif_size = 0;
         const uint8_t* gif_ptr = gif_encoder_data(enc, &gif_size);
 
-        result_.width = region_.width;
-        result_.height = region_.height;
-        result_.file_path = output_path_;
-        result_.frames_captured = frames_captured_.load(std::memory_order_relaxed);
-        result_.frames_written = st.frames_written;
-        result_.frames_merged = st.frames_merged;
-        result_.frames_dropped = frames_dropped_.load(std::memory_order_relaxed);
-        result_.duration_s = static_cast<double>(st.total_delay_cs) / 100.0;
-        result_.stopped_by_size_limit = size_limit_hit_.load(std::memory_order_acquire) || (st.hit_size_limit != 0);
-        result_.stopped_by_duration_limit = duration_limit_hit_.load(std::memory_order_acquire);
-        result_.backend = backend_;
+        local_res.width = st->region.width;
+        local_res.height = st->region.height;
+        local_res.file_path = st->output_path;
+        local_res.frames_captured = st->frames_captured.load(std::memory_order_relaxed);
+        local_res.frames_written = stats.frames_written;
+        local_res.frames_merged = stats.frames_merged;
+        local_res.frames_dropped = st->frames_dropped.load(std::memory_order_relaxed);
+        local_res.duration_s = static_cast<double>(stats.total_delay_cs) / 100.0;
+        local_res.stopped_by_size_limit = st->size_limit_hit.load(std::memory_order_acquire) || (stats.hit_size_limit != 0);
+        local_res.stopped_by_duration_limit = st->duration_limit_hit.load(std::memory_order_acquire);
+        local_res.backend = st->backend;
 
-        if (fin == GIF_OK && st.frames_written > 0 && gif_ptr != nullptr && gif_size > 0) {
-            if (WriteBytesToFileAtomic(output_path_, gif_ptr, gif_size)) {
-                result_.gif_bytes.assign(gif_ptr, gif_ptr + gif_size);
-                result_.success = true;
+        if (fin == GIF_OK && stats.frames_written > 0 && gif_ptr != nullptr && gif_size > 0) {
+            if (WriteBytesToFileAtomic(st->output_path, gif_ptr, gif_size)) {
+                local_res.gif_bytes.assign(gif_ptr, gif_ptr + gif_size);
+                local_res.success = true;
             } else {
-                result_.success = false;
-                result_.error_message = "Failed to write GIF cache file";
+                local_res.success = false;
+                local_res.error_message = "Failed to write GIF cache file";
             }
         } else {
-            result_.success = false;
-            result_.error_message = (st.frames_written == 0) ? "No frames captured" : "GIF finalization failed";
+            local_res.success = false;
+            local_res.error_message = (stats.frames_written == 0) ? "No frames captured" : "GIF finalization failed";
         }
-        const uint32_t stop_ms = stop_request_ms_.load(std::memory_order_acquire);
-        const uint32_t done_ms = NowMs();
-        result_.finalize_ms = (stop_ms > 0 && done_ms >= stop_ms) ? static_cast<double>(done_ms - stop_ms) : 0.0;
+        const uint32_t stop_ms = st->stop_request_ms.load(std::memory_order_acquire);
+        const uint32_t done_ms = st->NowMs();
+        local_res.finalize_ms = (stop_ms > 0 && done_ms >= stop_ms) ? static_cast<double>(done_ms - stop_ms) : 0.0;
+    }
+
+    {
+        ScopedSrwLock g(st->result_lock);
+        st->result = std::move(local_res);
     }
 
     gif_encoder_destroy(enc);
 
-    if (notify_hwnd_ != nullptr && ::IsWindow(notify_hwnd_) && completion_msg_ != 0) {
-        ::PostMessageW(notify_hwnd_, completion_msg_, 0, 0);
+    if (!st->cancel_requested.load(std::memory_order_acquire) &&
+        st->notify_hwnd != nullptr && ::IsWindow(st->notify_hwnd) && st->completion_msg != 0) {
+        ::PostMessageW(st->notify_hwnd, st->completion_msg, 0, 0);
     }
 }
 

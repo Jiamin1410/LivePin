@@ -48,7 +48,9 @@ enum class SelectorAction : uint8_t {
     kConfirmLivePip = 1,
     kConfirmInstantGif = 2,
     kConfirmLiveSticky = 3,
-    kCancel = 4
+    kCancel = 4,
+    kConfirmCopyImage = 5,
+    kConfirmSaveImage = 6
 };
 
 enum class ResizeHandle : uint8_t {

@@ -59,7 +59,7 @@ private:
     HINSTANCE hinstance_ = nullptr;
     HWND notify_hwnd_ = nullptr;
     D2dSharedResources d2d_shared_;
-    OcrEngineManager ocr_manager_;
+    std::shared_ptr<OcrEngineManager> ocr_manager_ = std::make_shared<OcrEngineManager>();
     std::vector<std::unique_ptr<LiveStickyWindow>> sessions_;
     uint32_t next_session_id_ = 1;
     StateChangedCallback on_state_changed_;

@@ -154,6 +154,22 @@ void TestSelectorStateMachineFlows() {
     LP_EXPECT_EQ(sm.Outcome().action, livepin::SelectorAction::kConfirmInstantGif);
     LP_EXPECT_EQ(sm.Outcome().selection_rect, (livepin::PhysicalRect{300, 250, 400, 300}));
     LP_EXPECT_EQ(sm.Outcome().window_relative_rect, (livepin::PhysicalRect{100, 100, 400, 300}));
+
+    // Flow C: Direct Ctrl+C (CopyImage) & Ctrl+S (SaveImage) confirmation from adjusting phase
+    sm.BeginSession(livepin::SelectorEntryIntent::kUnifiedPrompt, desktop, cands, {300, 250});
+    sm.OnLeftButtonDown({300, 250}, 1.0f);
+    sm.OnLeftButtonUp({300, 250}, false);
+    LP_EXPECT_EQ(sm.Phase(), livepin::SelectorPhase::kAdjusting);
+    sm.ConfirmWithAction(livepin::SelectorAction::kConfirmCopyImage);
+    LP_EXPECT_EQ(sm.Phase(), livepin::SelectorPhase::kCompleted);
+    LP_EXPECT_EQ(sm.Outcome().action, livepin::SelectorAction::kConfirmCopyImage);
+
+    sm.BeginSession(livepin::SelectorEntryIntent::kUnifiedPrompt, desktop, cands, {300, 250});
+    sm.OnLeftButtonDown({300, 250}, 1.0f);
+    sm.OnLeftButtonUp({300, 250}, false);
+    sm.ConfirmWithAction(livepin::SelectorAction::kConfirmSaveImage);
+    LP_EXPECT_EQ(sm.Phase(), livepin::SelectorPhase::kCompleted);
+    LP_EXPECT_EQ(sm.Outcome().action, livepin::SelectorAction::kConfirmSaveImage);
 }
 
 }  // namespace
