@@ -95,17 +95,9 @@ void TestMultiInstanceDwmAndFallbackLifecycle() {
     LP_EXPECT_EQ(pip1.ProjectionMode(), livepin::PipProjectionMode::kDwmWindowThumbnail);
     LP_EXPECT_EQ(pip2.ProjectionMode(), livepin::PipProjectionMode::kFixedScreenCapture);
 
-    // 3. Verify active DWM uses WS_EX_NOREDIRECTIONBITMAP, click-through toggles & restores cleanly
+    // 3. Verify active DWM uses WS_EX_NOREDIRECTIONBITMAP
     const LONG_PTR active_ex = ::GetWindowLongPtrW(pip1.Hwnd(), GWL_EXSTYLE);
     LP_EXPECT_TRUE((active_ex & 0x00200000L) != 0);
-    pip1.SetClickThrough(true);
-    LP_EXPECT_TRUE(pip1.IsClickThrough());
-    const LONG_PTR ct_ex = ::GetWindowLongPtrW(pip1.Hwnd(), GWL_EXSTYLE);
-    LP_EXPECT_TRUE((ct_ex & (WS_EX_LAYERED | WS_EX_TRANSPARENT)) == (WS_EX_LAYERED | WS_EX_TRANSPARENT));
-    LP_EXPECT_EQ(mgr.ClickThroughSessionCount(), static_cast<size_t>(1));
-    LP_EXPECT_EQ(mgr.DisableAllClickThrough(), static_cast<size_t>(1));
-    LP_EXPECT_FALSE(pip1.IsClickThrough());
-    LP_EXPECT_TRUE((::GetWindowLongPtrW(pip1.Hwnd(), GWL_EXSTYLE) & 0x00200000L) != 0);
 
     // 4. Verify source window minimize -> state banner -> wake restore -> source close state
     ::ShowWindow(src_hwnd.Get(), SW_MINIMIZE);
@@ -263,28 +255,14 @@ void TestDesktopPetFilteringAndCompositedScreenPixels() {
         LP_EXPECT_TRUE(GetGValue(px) > 150);
     }
 
-    // 4. Verify v1.5.0 F1-F4 live lifecycle: CaptureCurrentFrameBgra, Freeze/Unfreeze, HoverReveal, WatchMode, HideAll
+    // 4. Verify PiP frame capture, async Smart Watch, and HideAll lifecycle
     livepin::LivePipWindow* pip = mgr.Sessions()[0].get();
     livepin::PipFrameSnapshot snap{};
     LP_EXPECT_TRUE(pip->CaptureCurrentFrameBgra(&snap, true));
     LP_EXPECT_TRUE(snap.width > 0 && snap.height > 0 && !snap.bgra_pixels.empty());
 
-    pip->SetFrozen(true);
-    LP_EXPECT_TRUE(pip->IsFrozen());
-    PumpPendingMessages();
-    pip->SetFrozen(false);
-    LP_EXPECT_FALSE(pip->IsFrozen());
-    PumpPendingMessages();
-
-    pip->SetHoverReveal(true);
-    LP_EXPECT_TRUE(pip->IsHoverRevealEnabled());
-    LP_EXPECT_TRUE(pip->OpacityPercent() <= 40);
-    pip->SetHoverReveal(false);
-    LP_EXPECT_FALSE(pip->IsHoverRevealEnabled());
-
     pip->SetWatchMode(livepin::PipWatchMode::kAlertOnChange);
     LP_EXPECT_EQ(pip->WatchMode(), livepin::PipWatchMode::kAlertOnChange);
-    // Trigger async Smart Watch tick immediately and verify non-blocking delivery + clean teardown
     ::SendMessageW(pip->Hwnd(), WM_TIMER, 0x5202, 0);
     ::Sleep(40);
     PumpPendingMessages();

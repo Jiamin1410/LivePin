@@ -146,35 +146,11 @@ void PipSessionManager::CloseAllSessions() noexcept {
     NotifyStateChanged();
 }
 
-size_t PipSessionManager::DisableAllClickThrough() noexcept {
-    size_t restored = 0;
-    for (auto& win : sessions_) {
-        if (win->IsClickThrough()) {
-            win->SetClickThrough(false);
-            restored += 1;
-        }
-    }
-    if (restored > 0) {
-        NotifyStateChanged();
-    }
-    return restored;
-}
-
 void PipSessionManager::SetAllWindowsHidden(bool hidden) noexcept {
     all_hidden_ = hidden;
     for (auto& win : sessions_) {
         win->SetHiddenByBossKey(hidden);
     }
-}
-
-size_t PipSessionManager::ClickThroughSessionCount() const noexcept {
-    size_t count = 0;
-    for (const auto& win : sessions_) {
-        if (win->IsClickThrough()) {
-            count += 1;
-        }
-    }
-    return count;
 }
 
 bool PipSessionManager::HandleHostMessage(UINT msg, WPARAM wparam, LPARAM lparam) {

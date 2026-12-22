@@ -46,7 +46,6 @@ public:
 
     void CloseSession(uint32_t session_id) noexcept;
     void CloseAllSessions() noexcept;
-    size_t DisableAllClickThrough() noexcept;
     void SetAllWindowsHidden(bool hidden) noexcept;
     bool AreWindowsHidden() const noexcept { return all_hidden_; }
 
@@ -54,7 +53,6 @@ public:
     bool HandleHostMessage(UINT msg, WPARAM wparam, LPARAM lparam);
 
     size_t ActiveSessionCount() const noexcept { return sessions_.size(); }
-    size_t ClickThroughSessionCount() const noexcept;
     const std::vector<std::unique_ptr<LivePipWindow>>& Sessions() const noexcept {
         return sessions_;
     }

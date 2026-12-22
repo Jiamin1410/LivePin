@@ -16,19 +16,10 @@ constexpr UINT_PTR kWatchTimerId = 0x5202;
 constexpr UINT_PTR kPulseTimerId = 0x5203;
 
 enum PipMenuCmd : UINT {
-    kCmdWakeSource = 3101,
-    kCmdToggleFreeze = 3110,
-    kCmdCopyFrame = 3111,
     kCmdConvertToSticky = 3112,
-    kCmdToggleHoverReveal = 3113,
     kCmdWatchOff = 3114,
     kCmdWatchOnChange = 3115,
-    kCmdWatchOnIdle = 3116,
-    kCmdToggleClickThrough = 3102,
-    kCmdToggleMode = 3103,
-    kCmdResetTransform = 3104,
-    kCmdCloseSingle = 3105,
-    kCmdCloseAll = 3106
+    kCmdWatchOnIdle = 3116
 };
 
 int32_t SignedLowWord(LPARAM lp) noexcept {
@@ -49,29 +40,6 @@ PhysicalRect QueryFullWindowRect(HWND hwnd) noexcept {
 
 }  // namespace
 
-void LivePipWindow::ResetScaleAndOpacity() noexcept {
-    if (!hwnd_.IsValid()) {
-        return;
-    }
-    opacity_percent_ = 100;
-
-    const PhysicalRect cur = QueryFullWindowRect(hwnd_.Get());
-    const PhysicalSize full_base{
-        base_content_size_.width + kBorderThicknessPx * 2,
-        base_content_size_.height + kBorderThicknessPx * 2};
-    scale_ = 1.0f;
-    const PhysicalRect target = ClampRectToBounds(
-        PhysicalRect{cur.x, cur.y, full_base.width, full_base.height},
-        CurrentMonitorWorkArea());
-
-    if (UseLayeredAtomicSurface()) {
-        PresentFallbackAtomic(target);
-    } else {
-        ApplyWindowAlpha();
-        ResizeDwmWindowSmooth(cur, target);
-    }
-}
-
 void LivePipWindow::WakeSourceWindow() const noexcept {
     if (source_hwnd_ == nullptr || !::IsWindow(source_hwnd_)) {
         return;
@@ -88,17 +56,8 @@ void LivePipWindow::ShowContextMenu(POINT screen_pt) noexcept {
         return;
     }
 
-    const bool has_valid_src = (source_hwnd_ != nullptr && ::IsWindow(source_hwnd_));
-    ::AppendMenuW(
-        menu.Get(),
-        MF_STRING | (frozen_ ? MF_CHECKED : 0),
-        kCmdToggleFreeze,
-        frozen_ ? L"\u6062\u590D\u5B9E\u65F6\u753B\u9762 (P)" : L"\u51BB\u7ED3\u5F53\u524D\u753B\u9762 (P)");
-    ::AppendMenuW(menu.Get(), MF_STRING, kCmdCopyFrame, L"\u590D\u5236\u5F53\u524D\u5E27\u5230\u526A\u8D34\u677F (Ctrl+C)");
     ::AppendMenuW(menu.Get(), MF_STRING, kCmdConvertToSticky, L"\u8F6C\u4E3A\u9759\u6001\u8D34\u7EB8\uFF08\u6807\u6CE8 / OCR\uFF09 (E)");
-    ::AppendMenuW(menu.Get(), MF_SEPARATOR, 0, nullptr);
 
-    // Smart Watch submenu
     UniqueMenu watch_sub(::CreatePopupMenu());
     if (watch_sub.IsValid()) {
         const PipWatchMode wm = watch_detector_.Mode();
@@ -107,44 +66,6 @@ void LivePipWindow::ShowContextMenu(POINT screen_pt) noexcept {
         ::AppendMenuW(watch_sub.Get(), MF_STRING | (wm == PipWatchMode::kAlertOnIdle ? MF_CHECKED : 0), kCmdWatchOnIdle, L"\u6EDA\u52A8\u505C\u6B62\u540E\u63D0\u9192\uFF08\u7F16\u8BD1 / \u4E0B\u8F7D\u5B8C\u6210\uFF09");
         ::AppendMenuW(menu.Get(), MF_POPUP, reinterpret_cast<UINT_PTR>(watch_sub.Release()), L"\u533A\u57DF\u53D8\u5316\u63D0\u9192 (Smart Watch)");
     }
-
-    ::AppendMenuW(
-        menu.Get(),
-        MF_STRING | (hover_reveal_ ? MF_CHECKED : 0),
-        kCmdToggleHoverReveal,
-        L"\u60AC\u505C\u6062\u590D\u4E0D\u900F\u660E\uFF08\u9632\u906E\u6321\uFF09");
-    ::AppendMenuW(
-        menu.Get(),
-        MF_STRING | (click_through_ ? MF_CHECKED : 0),
-        kCmdToggleClickThrough,
-        L"\u5F00\u542F\u9F20\u6807\u70B9\u51FB\u7A7F\u900F (\u6258\u76D8\u83DC\u5355\u53EF\u6062\u590D)");
-    ::AppendMenuW(
-        menu.Get(),
-        MF_STRING | (has_valid_src ? 0 : MF_GRAYED),
-        kCmdWakeSource,
-        L"\u5524\u9192\u5E76\u7F6E\u524D\u6E90\u7A97\u53E3 (\u53CC\u51FB)");
-
-    if (mode_ == PipProjectionMode::kDwmWindowThumbnail) {
-        ::AppendMenuW(menu.Get(), MF_STRING, kCmdToggleMode, L"切换为固定屏幕坐标监控模式");
-    } else {
-        ::AppendMenuW(
-            menu.Get(),
-            MF_STRING | (has_valid_src ? 0 : MF_GRAYED),
-            kCmdToggleMode,
-            L"切换回窗口实时合成模式 (DWM 零CPU)");
-    }
-
-    wchar_t reset_lbl[96]{};
-    std::swprintf(
-        reset_lbl,
-        96,
-        L"重置 100%% 尺寸与不透明度 (当前 %d%% · 透明 %d%%)",
-        static_cast<int>(std::lround(scale_ * 100.0f)),
-        static_cast<int>(opacity_percent_));
-    ::AppendMenuW(menu.Get(), MF_STRING, kCmdResetTransform, reset_lbl);
-    ::AppendMenuW(menu.Get(), MF_SEPARATOR, 0, nullptr);
-    ::AppendMenuW(menu.Get(), MF_STRING, kCmdCloseSingle, L"关闭此画中画 (Esc)");
-    ::AppendMenuW(menu.Get(), MF_STRING, kCmdCloseAll, L"关闭全部画中画");
 
     ::SetForegroundWindow(hwnd_.Get());
     const UINT cmd = static_cast<UINT>(::TrackPopupMenuEx(
@@ -157,17 +78,8 @@ void LivePipWindow::ShowContextMenu(POINT screen_pt) noexcept {
     ::PostMessageW(hwnd_.Get(), WM_NULL, 0, 0);
 
     switch (cmd) {
-        case kCmdToggleFreeze:
-            SetFrozen(!frozen_);
-            break;
-        case kCmdCopyFrame:
-            CopyCurrentFrameToClipboard();
-            break;
         case kCmdConvertToSticky:
             ConvertCurrentFrameToSticky();
-            break;
-        case kCmdToggleHoverReveal:
-            SetHoverReveal(!hover_reveal_);
             break;
         case kCmdWatchOff:
             SetWatchMode(PipWatchMode::kOff);
@@ -177,27 +89,6 @@ void LivePipWindow::ShowContextMenu(POINT screen_pt) noexcept {
             break;
         case kCmdWatchOnIdle:
             SetWatchMode(PipWatchMode::kAlertOnIdle);
-            break;
-        case kCmdWakeSource:
-            WakeSourceWindow();
-            break;
-        case kCmdToggleClickThrough:
-            SetClickThrough(!click_through_);
-            break;
-        case kCmdToggleMode:
-            SwitchProjectionMode(
-                mode_ == PipProjectionMode::kDwmWindowThumbnail
-                    ? PipProjectionMode::kFixedScreenCapture
-                    : PipProjectionMode::kDwmWindowThumbnail);
-            break;
-        case kCmdResetTransform:
-            ResetScaleAndOpacity();
-            break;
-        case kCmdCloseSingle:
-            if (on_close_request_) on_close_request_(session_id_, false);
-            break;
-        case kCmdCloseAll:
-            if (on_close_request_) on_close_request_(session_id_, true);
             break;
         default:
             break;
@@ -253,7 +144,7 @@ LRESULT LivePipWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
             return 0;
 
         case WM_TIMER:
-            if (wparam == kFallbackCaptureTimerId && mode_ == PipProjectionMode::kFixedScreenCapture && !frozen_) {
+            if (wparam == kFallbackCaptureTimerId && mode_ == PipProjectionMode::kFixedScreenCapture) {
                 if (CaptureFallbackFrame()) {
                     PresentFallbackAtomic(QueryFullWindowRect(hwnd));
                 }
@@ -291,17 +182,6 @@ LRESULT LivePipWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
         }
 
         case WM_MOUSEMOVE: {
-            if (!pointer_inside_) {
-                pointer_inside_ = true;
-                TRACKMOUSEEVENT tme{};
-                tme.cbSize = sizeof(tme);
-                tme.dwFlags = TME_LEAVE;
-                tme.hwndTrack = hwnd;
-                ::TrackMouseEvent(&tme);
-                if (hover_reveal_) {
-                    ApplyWindowAlpha();
-                }
-            }
             if (dragging_) {
                 POINT pt{};
                 ::GetCursorPos(&pt);
@@ -313,15 +193,6 @@ LRESULT LivePipWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
             }
             return 0;
         }
-
-        case WM_MOUSELEAVE:
-            if (pointer_inside_) {
-                pointer_inside_ = false;
-                if (hover_reveal_) {
-                    ApplyWindowAlpha();
-                }
-            }
-            return 0;
 
         case WM_LBUTTONUP:
             if (dragging_) {
@@ -406,24 +277,12 @@ LRESULT LivePipWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
                 on_close_request_(session_id_, false);
                 return 0;
             }
-            if (wparam == '0') {
-                ResetScaleAndOpacity();
-                return 0;
-            }
-            if (wparam == 'P') {
-                SetFrozen(!frozen_);
-                return 0;
-            }
             if (wparam == 'C' && (::GetKeyState(VK_CONTROL) & 0x8000) != 0) {
                 CopyCurrentFrameToClipboard();
                 return 0;
             }
             if (wparam == 'E') {
                 ConvertCurrentFrameToSticky();
-                return 0;
-            }
-            if (wparam == 'T') {
-                SetClickThrough(!click_through_);
                 return 0;
             }
             if (wparam == VK_RETURN || wparam == VK_SPACE) {

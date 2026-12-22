@@ -25,7 +25,6 @@ enum class TrayCommand : uint32_t {
     kLiveSticky = 2002,
     kLivePip = 2003,
     kInstantGif = 2004,
-    kRestorePipClickThrough = 2005,
     kCloseAllPips = 2006,
     kStopGifRecording = 2007,
     kCloseAllStickies = 2008,
@@ -55,7 +54,7 @@ public:
 
     void SetCommandCallback(CommandCallback callback);
     void UpdateHotkeyStatus(const std::vector<HotkeyRegistrationEntry>& entries) noexcept;
-    void UpdatePipSessionCounts(size_t active_pips, size_t click_through_pips) noexcept;
+    void UpdatePipSessionCount(size_t active_pips) noexcept;
     void UpdateGifRecordingState(bool recording) noexcept;
     void UpdateStickySessionCount(size_t active_stickies) noexcept;
     void UpdatePinnedHiddenState(bool hidden) noexcept;
@@ -79,7 +78,6 @@ private:
     std::wstring tooltip_;
     std::vector<HotkeyRegistrationEntry> hotkey_entries_;
     size_t active_pip_count_ = 0;
-    size_t click_through_pip_count_ = 0;
     bool gif_recording_ = false;
     size_t active_sticky_count_ = 0;
     bool pinned_hidden_ = false;

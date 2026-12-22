@@ -79,9 +79,6 @@ public:
     HWND SourceHwnd() const noexcept { return source_hwnd_; }
     PipProjectionMode ProjectionMode() const noexcept { return mode_; }
     PipSourceState SourceState() const noexcept { return source_state_; }
-    bool IsClickThrough() const noexcept { return click_through_; }
-    bool IsFrozen() const noexcept { return frozen_; }
-    bool IsHoverRevealEnabled() const noexcept { return hover_reveal_; }
     PipWatchMode WatchMode() const noexcept { return watch_detector_.Mode(); }
     bool IsHiddenByBossKey() const noexcept { return hidden_by_boss_key_; }
     float CurrentScale() const noexcept { return scale_; }
@@ -90,13 +87,8 @@ public:
     void SetFrameActionCallback(FrameActionCallback callback) { on_frame_action_ = std::move(callback); }
     void SetWatchAlertCallback(WatchAlertCallback callback) { on_watch_alert_ = std::move(callback); }
 
-    void SetClickThrough(bool enabled) noexcept;
-    void SetFrozen(bool frozen) noexcept;
-    void SetHoverReveal(bool enabled) noexcept;
     void SetWatchMode(PipWatchMode mode) noexcept;
     void SetHiddenByBossKey(bool hidden) noexcept;
-    void SwitchProjectionMode(PipProjectionMode new_mode) noexcept;
-    void ResetScaleAndOpacity() noexcept;
     void WakeSourceWindow() const noexcept;
     bool CaptureCurrentFrameBgra(PipFrameSnapshot* out_snapshot, bool allow_screen_fallback = true) const noexcept;
     void CopyCurrentFrameToClipboard() noexcept;
@@ -115,7 +107,6 @@ private:
     bool InitializeDwmProjection() noexcept;
     bool WantNoRedirectionSurface() const noexcept;
     bool UseLayeredAtomicSurface() const noexcept;
-    int32_t EffectiveOpacityPercent() const noexcept;
     COLORREF CurrentBorderColor() const noexcept;
     void UpdateNativeBorderColor() noexcept;
     Status CreateHostWindow(const PhysicalRect& bounds, bool use_no_redirection) noexcept;
@@ -168,10 +159,6 @@ private:
         bool visible = true;
     };
 
-    bool click_through_ = false;
-    bool frozen_ = false;
-    bool hover_reveal_ = false;
-    bool pointer_inside_ = false;
     bool hidden_by_boss_key_ = false;
     bool using_no_redirection_ = false;
     int32_t nc_delta_w_ = 0;
@@ -183,12 +170,6 @@ private:
     int pulse_steps_remaining_ = 0;
     bool pulse_highlight_on_ = false;
     PendingDwmResizeSync pending_dwm_sync_;
-
-    // Frozen 1:1 snapshot (allocated only while frozen_ == true)
-    UniqueMemoryDc frozen_dc_;
-    UniqueBitmap frozen_bmp_;
-    std::vector<uint8_t> frozen_pixels_;
-    PhysicalSize frozen_size_;
 
     struct WatchWorkerState {
         std::atomic<bool> stop_requested{false};

@@ -203,9 +203,8 @@ void TrayController::UpdateHotkeyStatus(const std::vector<HotkeyRegistrationEntr
     hotkey_entries_ = entries;
 }
 
-void TrayController::UpdatePipSessionCounts(size_t active_pips, size_t click_through_pips) noexcept {
+void TrayController::UpdatePipSessionCount(size_t active_pips) noexcept {
     active_pip_count_ = active_pips;
-    click_through_pip_count_ = click_through_pips;
 }
 
 void TrayController::UpdateGifRecordingState(bool recording) noexcept {
@@ -292,11 +291,6 @@ void TrayController::ShowContextMenu() noexcept {
         ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kToggleHideAllPinned), lbl_hide.c_str());
     }
     if (active_pip_count_ > 0) {
-        if (click_through_pip_count_ > 0) {
-            wchar_t restore_lbl[64]{};
-            std::swprintf(restore_lbl, 64, L"解除画中画鼠标穿透 (%u)", static_cast<unsigned>(click_through_pip_count_));
-            ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kRestorePipClickThrough), restore_lbl);
-        }
         wchar_t close_all_lbl[64]{};
         std::swprintf(close_all_lbl, 64, L"关闭所有画中画置顶 (%u)", static_cast<unsigned>(active_pip_count_));
         ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kCloseAllPips), close_all_lbl);

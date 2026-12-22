@@ -31,7 +31,7 @@ void LivePipWindow::StartOrStopFallbackTimer() noexcept {
     if (!hwnd_.IsValid()) {
         return;
     }
-    const bool want_timer = (mode_ == PipProjectionMode::kFixedScreenCapture) && !frozen_ && !hidden_by_boss_key_;
+    const bool want_timer = (mode_ == PipProjectionMode::kFixedScreenCapture) && !hidden_by_boss_key_;
     if (want_timer && !timer_armed_) {
         ::SetTimer(hwnd_.Get(), kFallbackCaptureTimerId, kFallbackFrameIntervalMs, nullptr);
         timer_armed_ = true;
@@ -45,9 +45,8 @@ void LivePipWindow::StartOrStopWatchTimer() noexcept {
     if (!hwnd_.IsValid()) {
         return;
     }
-    const bool want_watch = (watch_detector_.Mode() != PipWatchMode::kOff) && !frozen_ && !hidden_by_boss_key_;
+    const bool want_watch = (watch_detector_.Mode() != PipWatchMode::kOff) && !hidden_by_boss_key_;
     if (want_watch && !watch_timer_armed_) {
-        // Stagger initial phase across multiple watch windows so captures never bunch up.
         const UINT initial_delay = 200u + static_cast<UINT>((session_id_ % 5u) * 180u);
         ::SetTimer(hwnd_.Get(), kWatchTimerId, initial_delay, nullptr);
         watch_timer_armed_ = true;
@@ -90,8 +89,6 @@ void LivePipWindow::StopWatchWorker() noexcept {
         }
     }
     if (watch_thread_.IsValid()) {
-        // Idle worker exits in < 1ms; if blocked inside a hung target PrintWindow,
-        // cap wait at 80ms and safely detach (worker owns shared_ptr<WatchWorkerState>).
         const DWORD wait_rc = ::WaitForSingleObject(watch_thread_.Get(), 80);
         (void)wait_rc;
         watch_thread_.Reset();
@@ -107,7 +104,6 @@ DWORD WINAPI LivePipWindow::WatchWorkerProc(LPVOID param) noexcept {
     }
     std::shared_ptr<WatchWorkerState> state = std::move(*holder);
 
-    // Reusable GDI resources owned exclusively by this worker thread (zero per-tick churn).
     UniqueMemoryDc mem_dc;
     UniqueBitmap dib;
     void* raw_bits = nullptr;
@@ -143,7 +139,6 @@ DWORD WINAPI LivePipWindow::WatchWorkerProc(LPVOID param) noexcept {
 
         if (!state->stop_requested.load(std::memory_order_acquire) &&
             src != nullptr && ::IsWindow(src) && !::IsIconic(src)) {
-            // Isolate hung/unresponsive target windows before invoking synchronous PrintWindow.
             DWORD_PTR probe_res = 0;
             const bool responsive =
                 (::IsHungAppWindow(src) == FALSE) &&
@@ -222,7 +217,7 @@ DWORD WINAPI LivePipWindow::WatchWorkerProc(LPVOID param) noexcept {
 
 void LivePipWindow::TriggerAlertBorderPulse() noexcept {
     if (!hwnd_.IsValid()) return;
-    pulse_steps_remaining_ = 6;  // 3 full Amber <-> Steady flashes
+    pulse_steps_remaining_ = 6;
     pulse_highlight_on_ = true;
     UpdateNativeBorderColor();
     if (!pulse_timer_armed_) {
@@ -232,7 +227,7 @@ void LivePipWindow::TriggerAlertBorderPulse() noexcept {
 }
 
 void LivePipWindow::ProcessWatchSample(int32_t width, int32_t height, std::vector<uint8_t> sample_bgra) noexcept {
-    if (watch_detector_.Mode() == PipWatchMode::kOff || frozen_ || hidden_by_boss_key_ ||
+    if (watch_detector_.Mode() == PipWatchMode::kOff || hidden_by_boss_key_ ||
         source_state_ != PipSourceState::kActive ||
         width <= 0 || height <= 0 || sample_bgra.empty()) {
         return;
@@ -289,12 +284,11 @@ void LivePipWindow::RunWatchTick() noexcept {
         watch_stagger_pending_ = false;
         ::SetTimer(hwnd_.Get(), kWatchTimerId, kWatchIntervalMs, nullptr);
     }
-    if (watch_detector_.Mode() == PipWatchMode::kOff || frozen_ || hidden_by_boss_key_ ||
+    if (watch_detector_.Mode() == PipWatchMode::kOff || hidden_by_boss_key_ ||
         source_state_ != PipSourceState::kActive) {
         return;
     }
 
-    // Fixed screen capture mode already has the cropped frame in RAM; downsample directly.
     if (mode_ == PipProjectionMode::kFixedScreenCapture) {
         if (fallback_pixels_ != nullptr &&
             fallback_bmp_size_.width > 0 && fallback_bmp_size_.height > 0) {
@@ -314,7 +308,6 @@ void LivePipWindow::RunWatchTick() noexcept {
         return;
     }
 
-    // DWM window thumbnail mode: dispatch non-blocking async capture to worker thread.
     if (source_hwnd_ == nullptr || !::IsWindow(source_hwnd_) || ::IsIconic(source_hwnd_)) {
         return;
     }
@@ -322,7 +315,6 @@ void LivePipWindow::RunWatchTick() noexcept {
     if (!watch_state_) {
         return;
     }
-    // Skip tick if previous capture is still in flight (prevents task pile-up).
     if (watch_state_->busy.exchange(true, std::memory_order_acq_rel)) {
         return;
     }
@@ -341,16 +333,11 @@ void LivePipWindow::ActivateFallbackSurface(const PhysicalRect& bounds) noexcept
     if (!hwnd_.IsValid()) {
         return;
     }
-    LONG_PTR ex = ::GetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE) | WS_EX_LAYERED;
-    if (click_through_) {
-        ex |= WS_EX_TRANSPARENT;
-    }
+    const LONG_PTR ex = ::GetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE) | WS_EX_LAYERED;
     ::SetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE, ex);
     if (mode_ == PipProjectionMode::kFixedScreenCapture) {
         ::SetWindowDisplayAffinity(hwnd_.Get(), WDA_EXCLUDEFROMCAPTURE);
-        if (!frozen_) {
-            CaptureFallbackFrame();
-        }
+        CaptureFallbackFrame();
     }
     PresentFallbackAtomic(bounds);
     if (!hidden_by_boss_key_) {
@@ -453,7 +440,7 @@ void LivePipWindow::PresentFallbackAtomic(const PhysicalRect& target_bounds) noe
     POINT pt_dst{target_bounds.x, target_bounds.y};
     SIZE sz_dst{cw, ch};
     POINT pt_src{0, 0};
-    BLENDFUNCTION bf{AC_SRC_OVER, 0, OpacityPercentToAlphaByte(EffectiveOpacityPercent()), 0};
+    BLENDFUNCTION bf{AC_SRC_OVER, 0, OpacityPercentToAlphaByte(opacity_percent_), 0};
     ::UpdateLayeredWindow(
         hwnd_.Get(),
         screen_dc.Get(),
@@ -524,50 +511,12 @@ void LivePipWindow::PaintContentToDc(HDC target_dc, int cw, int ch) noexcept {
         std::max<LONG>(kBorderThicknessPx, cw - kBorderThicknessPx),
         std::max<LONG>(kBorderThicknessPx, ch - kBorderThicknessPx)};
 
-    const bool has_frozen_image =
-        (frozen_ && frozen_dc_.IsValid() && frozen_bmp_.IsValid() &&
-         frozen_size_.width > 0 && frozen_size_.height > 0);
     const bool has_fallback_image =
         (mode_ == PipProjectionMode::kFixedScreenCapture &&
          fallback_dc_.IsValid() &&
          fallback_bmp_.IsValid());
 
-    if (has_frozen_image) {
-        HGDIOBJ old_bmp = ::SelectObject(frozen_dc_.Get(), frozen_bmp_.Get());
-        ::SetStretchBltMode(target_dc, HALFTONE);
-        ::SetBrushOrgEx(target_dc, 0, 0, nullptr);
-        ::StretchBlt(
-            target_dc,
-            inner_rc.left,
-            inner_rc.top,
-            inner_rc.right - inner_rc.left,
-            inner_rc.bottom - inner_rc.top,
-            frozen_dc_.Get(),
-            0,
-            0,
-            frozen_size_.width,
-            frozen_size_.height,
-            SRCCOPY);
-        ::SelectObject(frozen_dc_.Get(), old_bmp);
-
-        // Crisp subtle amber "已冻结" badge in top-right corner so user never mistakes it for live feed
-        if ((inner_rc.right - inner_rc.left) >= 64 && (inner_rc.bottom - inner_rc.top) >= 28) {
-            const int bw = 48;
-            const int bh = 18;
-            RECT badge_rc{inner_rc.right - bw - 4, inner_rc.top + 4, inner_rc.right - 4, inner_rc.top + 4 + bh};
-            UniqueBrush badge_bg(::CreateSolidBrush(RGB(180, 83, 9)));
-            ::FillRect(target_dc, &badge_rc, badge_bg.Get());
-            UniqueFont bf(::CreateFontW(
-                -11, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
-                DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Microsoft YaHei UI"));
-            HGDIOBJ old_f = ::SelectObject(target_dc, bf.Get());
-            ::SetBkMode(target_dc, TRANSPARENT);
-            ::SetTextColor(target_dc, RGB(255, 251, 235));
-            ::DrawTextW(target_dc, L"\u5DF2\u51BB\u7ED3", -1, &badge_rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            ::SelectObject(target_dc, old_f);
-        }
-    } else if (has_fallback_image) {
+    if (has_fallback_image) {
         HGDIOBJ old_bmp = ::SelectObject(fallback_dc_.Get(), fallback_bmp_.Get());
         ::SetStretchBltMode(target_dc, HALFTONE);
         ::SetBrushOrgEx(target_dc, 0, 0, nullptr);
@@ -601,7 +550,7 @@ void LivePipWindow::PaintContentToDc(HDC target_dc, int cw, int ch) noexcept {
 
             const wchar_t* msg = (source_state_ == PipSourceState::kSourceMinimized)
                 ? L"源窗口已最小化\n（双击此处立即恢复）"
-                : L"源窗口已关闭\n（按 Esc 或右键关闭）";
+                : L"源窗口已关闭\n（按 Esc 关闭）";
             RECT text_rc = inner_rc;
             const int text_h = ::DrawTextW(target_dc, msg, -1, &text_rc, DT_CENTER | DT_WORDBREAK | DT_CALCRECT);
             RECT centered = inner_rc;

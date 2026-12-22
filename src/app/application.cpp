@@ -231,9 +231,7 @@ Status Application::Initialize(HINSTANCE hinstance, const AppLaunchOptions& opti
         return pip_st;
     }
     pip_manager_.SetStateChangedCallback([this]() {
-        tray_controller_.UpdatePipSessionCounts(
-            pip_manager_.ActiveSessionCount(),
-            pip_manager_.ClickThroughSessionCount());
+        tray_controller_.UpdatePipSessionCount(pip_manager_.ActiveSessionCount());
         if (pip_manager_.ActiveSessionCount() == 0 && sticky_manager_.ActiveSessionCount() == 0) {
             pinned_hidden_ = false;
             tray_controller_.UpdatePinnedHiddenState(false);
@@ -677,9 +675,6 @@ void Application::OnTrayCommand(TrayCommand cmd) {
             break;
         case TrayCommand::kInstantGif:
             OnHotkeyTriggered(HotkeyAction::kInstantGif);
-            break;
-        case TrayCommand::kRestorePipClickThrough:
-            pip_manager_.DisableAllClickThrough();
             break;
         case TrayCommand::kCloseAllPips:
             pip_manager_.CloseAllSessions();
