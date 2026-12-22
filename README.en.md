@@ -2,7 +2,7 @@
 
 [中文](README.md) | [English](README.en.md)
 
-**LivePin** is a lightweight native Windows 10/11 screen utility written in C/C++ on top of Win32, Direct2D, DWM, and DXGI. The Release executable is **529.5 KB** (**261.9 KB** portable ZIP), consumes **1.96 MB** private memory (**11.69 MB** working set) and **0.0%** CPU while idle in the system tray, with zero Electron or browser runtime dependencies.
+**LivePin** is a lightweight native Windows 10/11 screen productivity utility written in C/C++ on top of Win32, Direct2D, DWM, and DXGI. The Release executable is **539 KB** (**267.5 KB** portable ZIP), consumes **1.96 MB** private memory (**11.66 MB** working set) and **0.0%** CPU while idle in the system tray, with zero Electron or browser runtime dependencies.
 
 It brings three everyday screen workflows into one small tool: **Screenshot (with annotations & offline OCR)**, **Region GIF Recording straight to clipboard**, and **Live Picture-in-Picture (PiP) region pinning**.
 
@@ -18,7 +18,7 @@ Selecting a region creates a borderless always-on-top sticky window so you can r
 
 ![Screenshot, Annotation and Offline OCR](docs/images/feature-screenshot.png)
 
-- **Annotations & Privacy Redaction**: Rectangle, tapered arrow, freehand brush, inline text (with native IME support), **mosaic pixelation**, and **opaque redaction bars**, paired with 6 colors, 3 stroke/block presets, `Ctrl + Z` / `Ctrl + Y` undo/redo, and irreversible pixel baking on copy/save.
+- **Annotations & Privacy Redaction**: Rectangle, tapered arrow, freehand brush, inline text (with native IME support), **mosaic pixelation**, and **opaque redaction bars**, paired with 6 colors, 3 stroke/block presets, `Ctrl + Z` / `Ctrl + Y` undo/redo, automatic redaction sync to in-memory history and OCR input, and fail-closed irreversible pixel baking on copy/save (never falls back to unredacted raw pixels).
 - **Offline Text Extraction**: Click the OCR icon to highlight and copy text directly on the screenshot. Uses lazy-loaded local `PP-OCRv4` models via ONNX Runtime when installed (unloaded automatically when sticky windows close), and falls back to built-in Windows Offline OCR otherwise. **No images are ever uploaded.**
 - **Clean Interaction**: Press `Ctrl + C` to copy or `Ctrl + S` to save PNG directly from selection, or pin as a sticky card with flicker-free scroll-wheel zoom, `Ctrl + wheel` opacity, edge snapping, and auto-dimming toolbar on mouse leave. `Ctrl + C` copies selected text or the baked annotated image; `Ctrl + S` saves annotated PNG.
 - **In-Memory Recent Captures**: Keeps up to 10 recent captures (`32 MB` default memory budget, always retaining at least the latest capture) strictly in RAM (**never written to disk, wiped on exit**, toggleable in Settings) with a lightweight on-demand thumbnail window and 1-click tray restore.
@@ -55,7 +55,7 @@ Pin a live region of any window on top of your desktop. Even when other fullscre
 - **Low-Overhead Hardware Projection**: Powered by the Windows DWM Thumbnail API with near-zero CPU usage.
 - **Flexible & Unobtrusive**: Scroll wheel to resize, `Ctrl + wheel` for opacity, **hover-to-reveal opacity** (stay translucent at 35%, snap to 100% on hover), click-through mode, double-click to raise the source window, and global **`Alt + 4`** to hide/restore all pinned PiP & sticky windows at once.
 - **Freeze & Instant Capture**: Press **`P`** to freeze/resume the live feed, **`Ctrl + C`** to copy the current 1:1 frame, or **`E`** to convert it into an interactive sticky card for markup and offline OCR.
-- **Smart Watch Alerts**: Right-click to enable **Alert on Change** (serial output, logs, dashboard spikes) or **Alert on Idle** (build/download completion); notifies via non-intrusive amber border pulses and tray toast without stealing focus.
+- **Smart Watch Alerts**: Right-click to enable **Alert on Change** (serial output, logs, dashboard spikes) or **Alert on Idle** (build/download completion); runs on a non-blocking background worker with downsampled diffing and hung-window isolation, notifying via amber border pulses and tray toast without stealing focus.
 - **Note**: Live PiP tracks a target **window**, not a hidden background browser tab. To keep a browser page or video updating underneath other apps, drag that tab into its own window (without minimizing it).
 
 **Common use cases**:
@@ -72,7 +72,7 @@ Pin a live region of any window on top of your desktop. Even when other fullscre
 Download a portable archive from the [Releases](https://github.com/YH10086/LivePin/releases) page, extract it anywhere, and run `LivePin.exe` — no installer required:
 
 - `LivePin-vX.Y.Z-win64-full-ocr.zip` (~18 MB): Bundles `PP-OCRv4` offline models and `onnxruntime.dll` for high-accuracy offline OCR out of the box.
-- `LivePin-vX.Y.Z-win64-portable.zip` (~240 KB): Main executable only; uses Windows built-in Offline OCR by default. To add `PP-OCRv4` later, run the included script once:
+- `LivePin-vX.Y.Z-win64-portable.zip` (~268 KB): Main executable only; uses Windows built-in Offline OCR by default. To add `PP-OCRv4` later, run the included script once:
   ```powershell
   powershell -ExecutionPolicy Bypass -File .\tools\download_ocr_models.ps1
   ```
@@ -122,11 +122,11 @@ powershell -ExecutionPolicy Bypass -File .\tools\benchmark.ps1
 
 | Metric | Measured (Windows 11 x64 Release) |
 | :--- | :--- |
-| Release Executable | `529.5 KB` (`~262 KB` portable ZIP) |
-| Tray Idle Memory | `1.96 MB` Private / `11.69 MB` Working Set |
+| Release Executable | `539 KB` (`267.5 KB` portable ZIP) |
+| Tray Idle Memory | `1.96 MB` Private / `11.66 MB` Working Set |
 | Tray Idle CPU | `0.0%` (blocking kernel event loop, zero polling) |
-| Automated Quality Gate | `14 / 14` CTest suites passing, `-Wall -Wextra -Wpedantic` zero warnings |
-| Offline OCR (18-scenario suite) | `98.6%` avg accuracy (`~103 ms` avg, auto-unloaded when stickies close) |
+| Automated Quality Gate | `14 / 14` CTest suites passing, `-Wall -Wextra -Wpedantic -Werror` zero warnings |
+| Offline OCR (18-scenario suite) | `98.6%` avg accuracy (`~101 ms` avg, auto-unloaded when stickies close) |
 
 ---
 
