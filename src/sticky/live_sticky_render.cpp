@@ -339,7 +339,7 @@ void LiveStickyWindow::Render() noexcept {
         const float sy = (img_rc.bottom - img_rc.top) / static_cast<float>(img_h_);
 
         ComPtr<ID2D1SolidColorBrush> hint_brush;
-        rt_->CreateSolidColorBrush(Rgba(20, 184, 166, 0.35f), hint_brush.ReleaseAndGetAddressOf());
+        rt_->CreateSolidColorBrush(Rgba(59, 130, 246, 0.38f), hint_brush.ReleaseAndGetAddressOf());
         if (hint_brush) {
             for (const auto& line : ocr_doc_.lines) {
                 const float lx0 = img_rc.left + static_cast<float>(line.bounds.x) * sx;
@@ -380,9 +380,9 @@ void LiveStickyWindow::Render() noexcept {
         RenderHoverTooltip(rt_.Get(), area_rc);
     }
 
-    const D2D1_COLOR_F border_col = (active_tool_ != AnnotationTool::kNone)
-        ? Rgba(239, 68, 68)
-        : (live_text_active_ ? Rgba(20, 184, 166) : Rgba(71, 85, 105));
+    const D2D1_COLOR_F border_col = (active_tool_ != AnnotationTool::kNone || live_text_active_)
+        ? Rgba(59, 130, 246)
+        : Rgba(51, 65, 85);
     ComPtr<ID2D1SolidColorBrush> bdr_brush;
     rt_->CreateSolidColorBrush(border_col, bdr_brush.ReleaseAndGetAddressOf());
     if (bdr_brush) {
@@ -437,13 +437,12 @@ void LiveStickyWindow::RenderStyleBar(ID2D1HwndRenderTarget* rt, float top_px, f
 }
 
 void LiveStickyWindow::RenderToolbar(ID2D1HwndRenderTarget* rt, float top_px, float width_px, float height_px) noexcept {
-    ComPtr<ID2D1SolidColorBrush> bar_bg, btn_bg, btn_hover, btn_active, btn_annot, btn_copy, fg_on, fg_dim;
-    rt->CreateSolidColorBrush(Rgba(18, 22, 29), bar_bg.ReleaseAndGetAddressOf());
+    ComPtr<ID2D1SolidColorBrush> bar_bg, btn_bg, btn_hover, btn_active, btn_copy, fg_on, fg_dim;
+    rt->CreateSolidColorBrush(Rgba(15, 23, 42), bar_bg.ReleaseAndGetAddressOf());
     rt->CreateSolidColorBrush(Rgba(30, 41, 59), btn_bg.ReleaseAndGetAddressOf());
     rt->CreateSolidColorBrush(Rgba(51, 65, 85), btn_hover.ReleaseAndGetAddressOf());
-    rt->CreateSolidColorBrush(Rgba(20, 184, 166), btn_active.ReleaseAndGetAddressOf());
-    rt->CreateSolidColorBrush(Rgba(220, 38, 38), btn_annot.ReleaseAndGetAddressOf());
-    rt->CreateSolidColorBrush(Rgba(37, 99, 235), btn_copy.ReleaseAndGetAddressOf());
+    rt->CreateSolidColorBrush(Rgba(37, 99, 235), btn_active.ReleaseAndGetAddressOf());  // Restrained Cobalt Blue
+    rt->CreateSolidColorBrush(Rgba(29, 78, 216), btn_copy.ReleaseAndGetAddressOf());
     rt->CreateSolidColorBrush(Rgba(241, 245, 249), fg_on.ReleaseAndGetAddressOf());
     rt->CreateSolidColorBrush(Rgba(100, 116, 139), fg_dim.ReleaseAndGetAddressOf());
     if (bar_bg) {
@@ -463,7 +462,7 @@ void LiveStickyWindow::RenderToolbar(ID2D1HwndRenderTarget* rt, float top_px, fl
                    (hit.id == ToolbarBtn::kAnnotArrow && active_tool_ == AnnotationTool::kArrow) ||
                    (hit.id == ToolbarBtn::kAnnotBrush && active_tool_ == AnnotationTool::kBrush) ||
                    (hit.id == ToolbarBtn::kAnnotText && active_tool_ == AnnotationTool::kText)) {
-            fill = btn_annot.Get();
+            fill = btn_active.Get();
         } else if (hit.id == ToolbarBtn::kCopyAction && (has_sel || !annotations_.Empty())) {
             fill = (hover_btn_ == hit.id) ? btn_active.Get() : btn_copy.Get();
         } else if (hover_btn_ == hit.id && !undo_disabled) {
@@ -534,8 +533,8 @@ void LiveStickyWindow::RenderStatusPill(ID2D1HwndRenderTarget* rt, const D2D1_RE
                                  cx + pill_w * 0.5f, area_rect.top + 8.0f + pill_h);
 
     ComPtr<ID2D1SolidColorBrush> bg, fg;
-    rt->CreateSolidColorBrush(Rgba(15, 23, 42, 0.88f), bg.ReleaseAndGetAddressOf());
-    rt->CreateSolidColorBrush(Rgba(94, 234, 212), fg.ReleaseAndGetAddressOf());
+    rt->CreateSolidColorBrush(Rgba(15, 23, 42, 0.90f), bg.ReleaseAndGetAddressOf());
+    rt->CreateSolidColorBrush(Rgba(147, 197, 253), fg.ReleaseAndGetAddressOf());
     if (bg) rt->FillRoundedRectangle(D2D1::RoundedRect(pr, 6.0f, 6.0f), bg.Get());
     if (fg) rt->DrawText(status_text_.c_str(), static_cast<UINT32>(status_text_.size()), fmt.Get(), pr, fg.Get());
 }

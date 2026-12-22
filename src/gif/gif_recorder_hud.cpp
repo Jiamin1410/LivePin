@@ -312,7 +312,7 @@ void GifRecorderHud::PaintCapsule(HDC hdc) noexcept {
     ::FillRect(mem.Get(), &rc, bg.Get());
 
     const COLORREF border_c = (mode_ == CapsuleMode::kToast && toast_success_)
-        ? RGB(20, 184, 166)
+        ? RGB(59, 130, 246)
         : (mode_ == CapsuleMode::kToast ? RGB(239, 68, 68) : RGB(51, 65, 85));
     UniqueBrush bdr(::CreateSolidBrush(border_c));
     ::FrameRect(mem.Get(), &rc, bdr.Get());
@@ -368,7 +368,7 @@ void GifRecorderHud::PaintCapsule(HDC hdc) noexcept {
     } else if (mode_ == CapsuleMode::kToast) {
         stop_rc_ = RECT{};
         cancel_rc_ = RECT{};
-        ::SetTextColor(mem.Get(), toast_success_ ? RGB(94, 234, 212) : RGB(252, 165, 165));
+        ::SetTextColor(mem.Get(), toast_success_ ? RGB(147, 197, 253) : RGB(252, 165, 165));
         ::DrawTextW(mem.Get(), toast_text_.c_str(), -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
 

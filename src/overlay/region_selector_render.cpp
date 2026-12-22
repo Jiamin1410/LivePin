@@ -28,15 +28,65 @@ D2D1_COLOR_F MakeByteColor(uint8_t r, uint8_t g, uint8_t b, float a = 1.0f) noex
 const wchar_t* ToolbarButtonLabel(SelectorAction action) noexcept {
     switch (action) {
         case SelectorAction::kConfirmLivePip:
-            return L"画中画置顶";
+            return L"画中画";
         case SelectorAction::kConfirmInstantGif:
-            return L"极速录 GIF";
+            return L"录 GIF";
         case SelectorAction::kConfirmLiveSticky:
-            return L"截图识字";
+            return L"截图";
         case SelectorAction::kCancel:
             return L"取消";
         default:
             return L"";
+    }
+}
+
+void DrawSelectorActionIcon(
+    ID2D1HwndRenderTarget* rt,
+    ID2D1SolidColorBrush* brush,
+    SelectorAction action,
+    float cx,
+    float cy,
+    float u,
+    float sw) noexcept {
+    switch (action) {
+        case SelectorAction::kConfirmLivePip: {
+            // Outer monitor frame + bottom-right filled miniature PiP pin box
+            rt->DrawRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(cx - u, cy - u * 0.78f, cx + u, cy + u * 0.78f), 1.5f, 1.5f),
+                brush, sw);
+            rt->FillRectangle(
+                D2D1::RectF(cx + u * 0.05f, cy + u * 0.02f, cx + u * 0.78f, cy + u * 0.56f),
+                brush);
+            break;
+        }
+        case SelectorAction::kConfirmInstantGif: {
+            // Concentric record ring + inner dot
+            rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), u * 0.85f, u * 0.85f), brush, sw);
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), u * 0.40f, u * 0.40f), brush);
+            break;
+        }
+        case SelectorAction::kConfirmLiveSticky: {
+            // Viewfinder crop corners + crisp center dot (Screenshot icon)
+            const float c = u * 0.48f;
+            rt->DrawLine(D2D1::Point2F(cx - u, cy - u + c), D2D1::Point2F(cx - u, cy - u), brush, sw);
+            rt->DrawLine(D2D1::Point2F(cx - u, cy - u), D2D1::Point2F(cx - u + c, cy - u), brush, sw);
+            rt->DrawLine(D2D1::Point2F(cx + u - c, cy - u), D2D1::Point2F(cx + u, cy - u), brush, sw);
+            rt->DrawLine(D2D1::Point2F(cx + u, cy - u), D2D1::Point2F(cx + u, cy - u + c), brush, sw);
+            rt->DrawLine(D2D1::Point2F(cx - u, cy + u - c), D2D1::Point2F(cx - u, cy + u), brush, sw);
+            rt->DrawLine(D2D1::Point2F(cx - u, cy + u), D2D1::Point2F(cx - u + c, cy + u), brush, sw);
+            rt->DrawLine(D2D1::Point2F(cx + u - c, cy + u), D2D1::Point2F(cx + u, cy + u), brush, sw);
+            rt->DrawLine(D2D1::Point2F(cx + u, cy + u), D2D1::Point2F(cx + u, cy + u - c), brush, sw);
+            rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), u * 0.34f, u * 0.34f), brush, sw);
+            break;
+        }
+        case SelectorAction::kCancel: {
+            const float d = u * 0.68f;
+            rt->DrawLine(D2D1::Point2F(cx - d, cy - d), D2D1::Point2F(cx + d, cy + d), brush, sw);
+            rt->DrawLine(D2D1::Point2F(cx + d, cy - d), D2D1::Point2F(cx - d, cy + d), brush, sw);
+            break;
+        }
+        default:
+            break;
     }
 }
 
@@ -214,7 +264,7 @@ void RegionSelectorOverlay::RenderFrame() noexcept {
         // 3. Selection / Window-Snap accent border & 8 fine-tuning handles
         const bool is_hover = (state_.Phase() == SelectorPhase::kHoverSnapping);
         const float border_w = (is_hover ? 2.5f : 1.8f) * std::max(1.0f, dpi_scale * 0.85f);
-        brush_->SetColor(MakeByteColor(20, 184, 166, 1.0f));  // Emerald-Teal #14B8A6
+        brush_->SetColor(MakeByteColor(59, 130, 246, 1.0f));  // Restrained Azure Blue #3B82F6
         render_target_->DrawRectangle(sel, brush_.Get(), border_w);
 
         if (!is_hover) {
@@ -224,7 +274,7 @@ void RegionSelectorOverlay::RenderFrame() noexcept {
                 const D2D1_RECT_F hf = ScreenToClientD2dRect(h_rect);
                 brush_->SetColor(MakeColor(1.0f, 1.0f, 1.0f, 1.0f));
                 render_target_->FillRectangle(hf, brush_.Get());
-                brush_->SetColor(MakeByteColor(13, 148, 136, 1.0f));
+                brush_->SetColor(MakeByteColor(37, 99, 235, 1.0f));  // Cobalt Blue #2563EB
                 render_target_->DrawRectangle(hf, brush_.Get(), 1.5f);
             }
         }
@@ -317,24 +367,36 @@ void RegionSelectorOverlay::RenderFloatingToolbar(
 
         if (is_hovered) {
             if (btn.action == SelectorAction::kCancel) {
-                brush_->SetColor(MakeByteColor(220, 38, 38, 0.92f));
+                brush_->SetColor(MakeByteColor(220, 38, 38, 0.90f));
             } else {
-                brush_->SetColor(MakeByteColor(13, 148, 136, 0.98f));
+                brush_->SetColor(MakeByteColor(37, 99, 235, 0.96f));  // Restrained Cobalt Blue #2563EB
             }
             render_target_->FillRoundedRectangle(brr, brush_.Get());
         } else {
-            brush_->SetColor(MakeColor(1.0f, 1.0f, 1.0f, 0.07f));
+            brush_->SetColor(MakeColor(1.0f, 1.0f, 1.0f, 0.06f));
             render_target_->FillRoundedRectangle(brr, brush_.Get());
         }
 
+        const float btn_h = brc.bottom - brc.top;
+        const float icon_u = std::max(4.5f, btn_h * 0.23f);
+        const float icon_sw = std::max(1.2f, 1.35f * dpi_scale);
+        const float icon_cx = brc.left + 14.0f * dpi_scale;
+        const float icon_cy = (brc.top + brc.bottom) * 0.5f;
+
+        brush_->SetColor(
+            (btn.action == SelectorAction::kCancel && !is_hovered)
+                ? MakeByteColor(203, 213, 225, 1.0f)
+                : MakeColor(0.96f, 0.98f, 1.0f, 1.0f));
+        DrawSelectorActionIcon(render_target_.Get(), brush_.Get(), btn.action, icon_cx, icon_cy, icon_u, icon_sw);
+
         if (btn_fmt != nullptr) {
             const wchar_t* label = ToolbarButtonLabel(btn.action);
-            brush_->SetColor(MakeColor(0.96f, 0.98f, 1.0f, 1.0f));
+            const D2D1_RECT_F text_rc{brc.left + 22.0f * dpi_scale, brc.top, brc.right - 4.0f * dpi_scale, brc.bottom};
             render_target_->DrawText(
                 label,
                 static_cast<UINT32>(std::wcslen(label)),
                 btn_fmt,
-                brc,
+                text_rc,
                 brush_.Get());
         }
     }
@@ -384,7 +446,7 @@ void RegionSelectorOverlay::RenderCrosshairMagnifier(
     // Crosshair highlight arms + center pixel reticle
     const float cx0 = grid_rc.left + static_cast<float>(half_cells) * cell_f;
     const float cy0 = grid_rc.top + static_cast<float>(half_cells) * cell_f;
-    brush_->SetColor(MakeByteColor(20, 184, 166, 0.30f));
+    brush_->SetColor(MakeByteColor(59, 130, 246, 0.28f));
     render_target_->FillRectangle(D2D1_RECT_F{cx0, grid_rc.top, cx0 + cell_f, cy0}, brush_.Get());
     render_target_->FillRectangle(D2D1_RECT_F{cx0, cy0 + cell_f, cx0 + cell_f, grid_rc.bottom}, brush_.Get());
     render_target_->FillRectangle(D2D1_RECT_F{grid_rc.left, cy0, cx0, cy0 + cell_f}, brush_.Get());
@@ -433,7 +495,7 @@ void RegionSelectorOverlay::RenderCrosshairMagnifier(
     const float mid_y = (foot_rc.top + foot_rc.bottom) * 0.5f;
 
     if (IDWriteTextFormat* mono_fmt = d2d_shared_.MagnifierTextFormat()) {
-        brush_->SetColor(MakeByteColor(94, 234, 212, 1.0f));
+        brush_->SetColor(MakeByteColor(147, 197, 253, 1.0f));
         render_target_->DrawText(
             line1,
             static_cast<UINT32>(std::wcslen(line1)),

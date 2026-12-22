@@ -4,6 +4,15 @@ All notable changes to **Project 001 (`LivePin`)** are documented in this file.
 
 ---
 
+## [1.3.0] — 2026-12-22 (Restrained Cobalt-Blue Design System & Selector Icons)
+
+### Changed
+- **Unified Restrained Blue Visual Theme**: unified Region Selector, Live Sticky, Live PiP (`DWMWA_BORDER_COLOR`), Instant GIF HUD, Tray Icon, and Settings Center around a disciplined neutral slate + Cobalt/Azure Blue (`#2563EB` / `#3B82F6` / `#93C5FD`) palette.
+- **Region Selector Vector Icons & Naming**: added crisp Direct2D vector icons to all floating action bar buttons and unified naming to **`截图`** (replacing `截图识字`), `画中画`, `录 GIF`, and `取消`.
+- **Modern Settings Center**: restyled `SettingsWindow` with a cool off-white `#F8FAFC` canvas, `#FFFFFF` bordered cards, subtle 3px Cobalt Blue header accent bar, and owner-drawn Cobalt Blue primary CTA button (verified 0 GDI/USER handle leaks across 10 cycles).
+
+---
+
 ## [1.2.1] — 2026-12-22 (Always-Expanded Vector Icon Toolbar)
 
 ### Changed

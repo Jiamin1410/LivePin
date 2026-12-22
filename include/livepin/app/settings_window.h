@@ -59,11 +59,17 @@ private:
     void BuildControls() noexcept;
     void PopulateFromConfig(const AppConfig& cfg) noexcept;
     bool CollectAndValidate(AppConfig* out_cfg, std::wstring* err_msg) const;
+    void PaintChrome(HDC hdc) noexcept;
+    void DrawOwnerButton(const DRAWITEMSTRUCT* dis) noexcept;
+    void ReleaseThemeResources() noexcept;
 
     HINSTANCE hinstance_ = nullptr;
     UniqueHwnd hwnd_;
     UniqueFont ui_font_;
     UniqueFont bold_font_;
+    UniqueFont title_font_;
+    UniqueBrush canvas_brush_;
+    UniqueBrush card_brush_;
     uint32_t dpi_ = 96;
     AppConfig initial_config_ = AppConfig::WithDefaults();
     ApplyCallback on_apply_;

@@ -103,7 +103,7 @@ Status LivePipWindow::CreateHostWindow(const PhysicalRect& bounds, bool use_no_r
     if (use_no_redirection) {
         const DWORD ncrp = DWMNCRP_ENABLED;
         ::DwmSetWindowAttribute(new_hwnd, DWMWA_NCRENDERING_POLICY, &ncrp, sizeof(ncrp));
-        const COLORREF border_rgb = RGB(20, 184, 166);
+        const COLORREF border_rgb = RGB(59, 130, 246);
         ::DwmSetWindowAttribute(new_hwnd, DWMWA_BORDER_COLOR, &border_rgb, sizeof(border_rgb));
         const DWORD corner_pref = 1;  // DWMWCP_DONOTROUND
         ::DwmSetWindowAttribute(new_hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner_pref, sizeof(corner_pref));
