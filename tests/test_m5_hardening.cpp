@@ -90,6 +90,35 @@ void TestAutostartRegistryRoundTrip() {
     ::RegDeleteKeyW(HKEY_CURRENT_USER, kTestSubkey);
 }
 
+void TestHotkeyCaptureHelpers() {
+    LP_EXPECT_TRUE(livepin::IsModifierVirtualKey(VK_CONTROL));
+    LP_EXPECT_TRUE(livepin::IsModifierVirtualKey(VK_LSHIFT));
+    LP_EXPECT_TRUE(livepin::IsModifierVirtualKey(VK_MENU));
+    LP_EXPECT_TRUE(livepin::IsModifierVirtualKey(VK_LWIN));
+    LP_EXPECT_FALSE(livepin::IsModifierVirtualKey('A'));
+    LP_EXPECT_FALSE(livepin::IsModifierVirtualKey(VK_F4));
+
+    LP_EXPECT_TRUE(livepin::IsSupportedHotkeyVirtualKey('A'));
+    LP_EXPECT_TRUE(livepin::IsSupportedHotkeyVirtualKey('1'));
+    LP_EXPECT_TRUE(livepin::IsSupportedHotkeyVirtualKey(VK_F1));
+    LP_EXPECT_TRUE(livepin::IsSupportedHotkeyVirtualKey(VK_SNAPSHOT));
+    LP_EXPECT_FALSE(livepin::IsSupportedHotkeyVirtualKey(VK_CAPITAL));
+
+    LP_EXPECT_TRUE(livepin::CanBindWithoutModifier(VK_F1));
+    LP_EXPECT_TRUE(livepin::CanBindWithoutModifier(VK_F12));
+    LP_EXPECT_TRUE(livepin::CanBindWithoutModifier(VK_SNAPSHOT));
+    LP_EXPECT_FALSE(livepin::CanBindWithoutModifier('A'));
+    LP_EXPECT_FALSE(livepin::CanBindWithoutModifier('1'));
+
+    LP_EXPECT_EQ(livepin::FormatHotkeyRecordingPreview(livepin::kHotkeyModNone), std::string(""));
+    LP_EXPECT_EQ(
+        livepin::FormatHotkeyRecordingPreview(livepin::kHotkeyModCtrl | livepin::kHotkeyModShift),
+        std::string("Ctrl+Shift+..."));
+    LP_EXPECT_EQ(
+        livepin::FormatHotkeyRecordingPreview(livepin::kHotkeyModAlt),
+        std::string("Alt+..."));
+}
+
 void TestSettingsWindowLifecycleZeroLeak() {
     INITCOMMONCONTROLSEX icc{};
     icc.dwSize = sizeof(icc);
@@ -110,6 +139,24 @@ void TestSettingsWindowLifecycleZeroLeak() {
         PumpMessages();
     }
     ::GdiFlush();
+
+    int close_cb_count = 0;
+    {
+        livepin::SettingsWindow sw;
+        LP_EXPECT_TRUE(sw.Show(hi, nullptr, cfg, nullptr, [&close_cb_count]() { ++close_cb_count; }).ok());
+        LP_EXPECT_TRUE(sw.IsOpen());
+        // Simulate clicking and pressing F9 on the first hotkey box (id 5001)
+        HWND hk_box = ::GetDlgItem(sw.Hwnd(), 5001);
+        LP_EXPECT_TRUE(hk_box != nullptr);
+        if (hk_box != nullptr) {
+            ::SendMessageW(hk_box, WM_SETFOCUS, 0, 0);
+            ::SendMessageW(hk_box, WM_KEYDOWN, VK_F9, 0);
+            PumpMessages();
+        }
+        sw.Close();
+        PumpMessages();
+    }
+    LP_EXPECT_EQ(close_cb_count, 1);
 
     const DWORD gdi0 = ::GetGuiResources(::GetCurrentProcess(), GR_GDIOBJECTS);
     const DWORD usr0 = ::GetGuiResources(::GetCurrentProcess(), GR_USEROBJECTS);
@@ -140,6 +187,7 @@ int main() {
     livepin::EnablePerMonitorDpiAwarenessV2();
     TestMiniDumpGeneration();
     TestAutostartRegistryRoundTrip();
+    TestHotkeyCaptureHelpers();
     TestSettingsWindowLifecycleZeroLeak();
     return livepin_test::FinalizeSuite("test_m5_hardening");
 }

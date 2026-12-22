@@ -16,6 +16,7 @@ namespace livepin {
 namespace {
 
 constexpr wchar_t kSettingsWndClass[] = L"LivePin.SettingsWindow.v1";
+constexpr wchar_t kHotkeyBoxClass[] = L"LivePin.HotkeyBox.v1";
 
 // Restrained Light-Slate + Cobalt Blue palette
 constexpr COLORREF kColCanvas = RGB(248, 250, 252);     // #F8FAFC
@@ -24,6 +25,8 @@ constexpr COLORREF kColBorder = RGB(226, 232, 240);     // #E2E8F0
 constexpr COLORREF kColBtnBorder = RGB(203, 213, 225);  // #CBD5E1
 constexpr COLORREF kColAccent = RGB(37, 99, 235);       // #2563EB Cobalt Blue
 constexpr COLORREF kColAccentDark = RGB(29, 78, 216);   // #1D4ED8 Deep Cobalt
+constexpr COLORREF kColAccentSoft = RGB(239, 246, 255); // #EFF6FF Soft Cobalt Tint
+constexpr COLORREF kColWarn = RGB(180, 83, 9);          // #B45309 Amber Hint
 constexpr COLORREF kColInk = RGB(15, 23, 42);           // #0F172A
 constexpr COLORREF kColMuted = RGB(100, 116, 139);      // #64748B
 
@@ -60,14 +63,6 @@ std::string ReadEditUtf8(HWND dlg, int id) {
     if (first == std::wstring::npos) return {};
     const size_t last = buf.find_last_not_of(L" \t\r\n");
     return WideToUtf8Lossy(std::wstring_view(buf.data() + first, last - first + 1u));
-}
-
-void SetEditUtf8(HWND dlg, int id, const std::string& val) noexcept {
-    HWND ctrl = ::GetDlgItem(dlg, id);
-    if (ctrl != nullptr) {
-        const std::wstring w = Utf8ToWideLossy(val);
-        ::SetWindowTextW(ctrl, w.c_str());
-    }
 }
 
 void SetEditInt(HWND dlg, int id, int32_t val) noexcept {
@@ -120,7 +115,85 @@ void SetChecked(HWND dlg, int id, bool checked) noexcept {
     ::SendDlgItemMessageW(dlg, id, BM_SETCHECK, checked ? BST_CHECKED : BST_UNCHECKED, 0);
 }
 
+uint32_t QueryCurrentModifiers() noexcept {
+    uint32_t mods = kHotkeyModNone;
+    if ((::GetKeyState(VK_CONTROL) & 0x8000) != 0) mods |= kHotkeyModCtrl;
+    if ((::GetKeyState(VK_MENU) & 0x8000) != 0) mods |= kHotkeyModAlt;
+    if ((::GetKeyState(VK_SHIFT) & 0x8000) != 0) mods |= kHotkeyModShift;
+    if ((::GetKeyState(VK_LWIN) & 0x8000) != 0 || (::GetKeyState(VK_RWIN) & 0x8000) != 0) {
+        mods |= kHotkeyModWin;
+    }
+    return mods;
+}
+
 }  // namespace
+
+bool IsModifierVirtualKey(uint32_t vk) noexcept {
+    switch (vk) {
+        case VK_SHIFT:
+        case VK_LSHIFT:
+        case VK_RSHIFT:
+        case VK_CONTROL:
+        case VK_LCONTROL:
+        case VK_RCONTROL:
+        case VK_MENU:
+        case VK_LMENU:
+        case VK_RMENU:
+        case VK_LWIN:
+        case VK_RWIN:
+            return true;
+        default:
+            return false;
+    }
+}
+
+bool CanBindWithoutModifier(uint32_t vk) noexcept {
+    return (vk >= VK_F1 && vk <= VK_F24) || vk == VK_SNAPSHOT || vk == VK_PAUSE;
+}
+
+bool IsSupportedHotkeyVirtualKey(uint32_t vk) noexcept {
+    if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) return true;
+    if (vk >= VK_F1 && vk <= VK_F24) return true;
+    switch (vk) {
+        case VK_SPACE:
+        case VK_TAB:
+        case VK_RETURN:
+        case VK_SNAPSHOT:
+        case VK_PAUSE:
+        case VK_INSERT:
+        case VK_DELETE:
+        case VK_HOME:
+        case VK_END:
+        case VK_PRIOR:
+        case VK_NEXT:
+        case VK_LEFT:
+        case VK_UP:
+        case VK_RIGHT:
+        case VK_DOWN:
+        case VK_OEM_3:
+        case VK_OEM_MINUS:
+        case VK_OEM_PLUS:
+            return true;
+        default:
+            return false;
+    }
+}
+
+std::string FormatHotkeyRecordingPreview(uint32_t modifiers) {
+    std::string out;
+    auto append = [&out](const char* s) {
+        if (!out.empty()) out.push_back('+');
+        out.append(s);
+    };
+    if (modifiers & kHotkeyModCtrl) append("Ctrl");
+    if (modifiers & kHotkeyModAlt) append("Alt");
+    if (modifiers & kHotkeyModShift) append("Shift");
+    if (modifiers & kHotkeyModWin) append("Win");
+    if (!out.empty()) {
+        out.append("+...");
+    }
+    return out;
+}
 
 SettingsWindow::~SettingsWindow() noexcept {
     Close();
@@ -144,6 +217,17 @@ Status SettingsWindow::EnsureWindowClassRegistered(HINSTANCE hinstance) noexcept
     wc.lpszClassName = kSettingsWndClass;
     if (::RegisterClassExW(&wc) == 0 && ::GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
         return Status::Error(ErrorCode::kSystemApiFailure, "Failed to register SettingsWindow class", ::GetLastError());
+    }
+
+    WNDCLASSEXW hkwc{};
+    hkwc.cbSize = sizeof(hkwc);
+    hkwc.lpfnWndProc = &SettingsWindow::HotkeyBoxWndProc;
+    hkwc.hInstance = hinstance;
+    hkwc.hCursor = ::LoadCursorW(nullptr, IDC_HAND);
+    hkwc.hbrBackground = nullptr;
+    hkwc.lpszClassName = kHotkeyBoxClass;
+    if (::RegisterClassExW(&hkwc) == 0 && ::GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+        return Status::Error(ErrorCode::kSystemApiFailure, "Failed to register HotkeyBox class", ::GetLastError());
     }
     return Status::Ok();
 }
@@ -179,7 +263,8 @@ Status SettingsWindow::Show(
     HINSTANCE hinstance,
     HWND owner_hwnd,
     const AppConfig& initial_config,
-    ApplyCallback on_apply) {
+    ApplyCallback on_apply,
+    CloseCallback on_close) {
     if (IsOpen()) {
         ::ShowWindow(hwnd_.Get(), SW_RESTORE);
         ::SetForegroundWindow(hwnd_.Get());
@@ -192,6 +277,8 @@ Status SettingsWindow::Show(
     hinstance_ = hinstance;
     initial_config_ = initial_config;
     on_apply_ = std::move(on_apply);
+    on_close_ = std::move(on_close);
+    hotkey_slots_ = {};
 
     const auto monitors = EnumerateDisplayMonitors();
     POINT cur{};
@@ -250,20 +337,216 @@ void SettingsWindow::Close() noexcept {
     ReleaseThemeResources();
 }
 
+void SettingsWindow::CreateHotkeyBox(size_t slot_index, int x, int y, int w, int h, int id) noexcept {
+    if (slot_index >= hotkey_slots_.size()) return;
+    HWND ctrl = ::CreateWindowExW(
+        0, kHotkeyBoxClass, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+        S(x), S(y), S(w), S(h),
+        hwnd_.Get(), reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), hinstance_, this);
+    if (ctrl != nullptr) {
+        ::ImmAssociateContext(ctrl, nullptr);
+    }
+    hotkey_slots_[slot_index] = HotkeySlot{id, ctrl, HotkeyBinding{}, false, kHotkeyModNone, false};
+}
+
+SettingsWindow::HotkeySlot* SettingsWindow::FindHotkeySlot(HWND hwnd) noexcept {
+    for (auto& slot : hotkey_slots_) {
+        if (slot.hwnd == hwnd) return &slot;
+    }
+    return nullptr;
+}
+
+const SettingsWindow::HotkeySlot* SettingsWindow::FindHotkeySlotById(int id) const noexcept {
+    for (const auto& slot : hotkey_slots_) {
+        if (slot.ctrl_id == id) return &slot;
+    }
+    return nullptr;
+}
+
+void SettingsWindow::PaintHotkeyBox(const HotkeySlot& slot, HDC hdc) noexcept {
+    RECT rc{};
+    ::GetClientRect(slot.hwnd, &rc);
+
+    const COLORREF bg_col = slot.recording ? kColAccentSoft : kColCard;
+    const COLORREF bdr_col = slot.recording ? kColAccent : kColBtnBorder;
+    const int bdr_w = slot.recording ? std::max(1, S(2)) : 1;
+
+    UniqueBrush bg_br(::CreateSolidBrush(bg_col));
+    UniquePen bdr_pen(::CreatePen(PS_SOLID, bdr_w, bdr_col));
+    HGDIOBJ ob = ::SelectObject(hdc, bg_br.Get());
+    HGDIOBJ op = ::SelectObject(hdc, bdr_pen.Get());
+    ::RoundRect(hdc, rc.left, rc.top, rc.right, rc.bottom, S(5), S(5));
+    ::SelectObject(hdc, op);
+    ::SelectObject(hdc, ob);
+
+    std::wstring label;
+    COLORREF txt_col = kColInk;
+    HFONT font = ui_font_.Get();
+
+    if (slot.recording) {
+        if (slot.need_modifier_hint) {
+            label = L"\u8BF7\u642D\u914D Ctrl / Alt / Shift";
+            txt_col = kColWarn;
+        } else if (slot.preview_mods != kHotkeyModNone) {
+            label = Utf8ToWideLossy(FormatHotkeyRecordingPreview(slot.preview_mods));
+            txt_col = kColAccentDark;
+            font = bold_font_.Get();
+        } else {
+            label = L"\u8BF7\u6309\u4E0B\u5FEB\u6377\u952E...";
+            txt_col = kColAccent;
+        }
+    } else if (slot.binding.IsValid()) {
+        label = Utf8ToWideLossy(FormatHotkeyChord(slot.binding));
+        txt_col = kColInk;
+        font = bold_font_.Get();
+    } else {
+        label = L"\u672A\u8BBE\u7F6E";
+        txt_col = kColMuted;
+    }
+
+    ::SetBkMode(hdc, TRANSPARENT);
+    ::SetTextColor(hdc, txt_col);
+    HGDIOBJ of = ::SelectObject(hdc, font);
+    RECT tr = rc;
+    tr.left += S(6);
+    tr.right -= S(6);
+    ::DrawTextW(hdc, label.c_str(), -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    ::SelectObject(hdc, of);
+}
+
+LRESULT CALLBACK SettingsWindow::HotkeyBoxWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) noexcept {
+    SettingsWindow* self = nullptr;
+    if (msg == WM_NCCREATE) {
+        const auto* cs = reinterpret_cast<const CREATESTRUCTW*>(lparam);
+        self = static_cast<SettingsWindow*>(cs->lpCreateParams);
+        ::SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+    } else {
+        self = reinterpret_cast<SettingsWindow*>(::GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    }
+    if (self != nullptr) {
+        if (HotkeySlot* slot = self->FindHotkeySlot(hwnd); slot != nullptr) {
+            return self->HandleHotkeyBoxMessage(slot, hwnd, msg, wparam, lparam);
+        }
+    }
+    return ::DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+LRESULT SettingsWindow::HandleHotkeyBoxMessage(
+    HotkeySlot* slot,
+    HWND hwnd,
+    UINT msg,
+    WPARAM wparam,
+    LPARAM lparam) noexcept {
+    switch (msg) {
+        case WM_ERASEBKGND:
+            return 1;
+
+        case WM_PAINT: {
+            PAINTSTRUCT ps{};
+            HDC hdc = ::BeginPaint(hwnd, &ps);
+            PaintHotkeyBox(*slot, hdc);
+            ::EndPaint(hwnd, &ps);
+            return 0;
+        }
+
+        case WM_LBUTTONDOWN:
+            ::SetFocus(hwnd);
+            return 0;
+
+        case WM_SETFOCUS:
+            slot->recording = true;
+            slot->preview_mods = QueryCurrentModifiers();
+            slot->need_modifier_hint = false;
+            ::InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+
+        case WM_KILLFOCUS:
+            slot->recording = false;
+            slot->preview_mods = kHotkeyModNone;
+            slot->need_modifier_hint = false;
+            ::InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+
+        case WM_GETDLGCODE:
+            return slot->recording ? DLGC_WANTALLKEYS : 0;
+
+        case WM_KEYDOWN:
+        case WM_SYSKEYDOWN: {
+            if (!slot->recording) return 0;
+            const uint32_t vk = static_cast<uint32_t>(wparam);
+            const uint32_t mods = QueryCurrentModifiers();
+
+            // Bare Esc cancels recording and restores the previous binding.
+            if (vk == VK_ESCAPE && mods == kHotkeyModNone) {
+                slot->recording = false;
+                slot->preview_mods = kHotkeyModNone;
+                slot->need_modifier_hint = false;
+                ::InvalidateRect(hwnd, nullptr, FALSE);
+                ::SetFocus(hwnd_.Get());
+                return 0;
+            }
+
+            if (IsModifierVirtualKey(vk)) {
+                slot->preview_mods = mods;
+                slot->need_modifier_hint = false;
+                ::InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
+
+            if (!IsSupportedHotkeyVirtualKey(vk)) {
+                return 0;
+            }
+
+            if (mods == kHotkeyModNone && !CanBindWithoutModifier(vk)) {
+                slot->need_modifier_hint = true;
+                slot->preview_mods = kHotkeyModNone;
+                ::InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
+
+            slot->binding = HotkeyBinding{mods, vk};
+            slot->recording = false;
+            slot->preview_mods = kHotkeyModNone;
+            slot->need_modifier_hint = false;
+            ::InvalidateRect(hwnd, nullptr, FALSE);
+            ::SetFocus(hwnd_.Get());
+            return 0;
+        }
+
+        case WM_KEYUP:
+        case WM_SYSKEYUP:
+            if (slot->recording) {
+                slot->preview_mods = QueryCurrentModifiers();
+                ::InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            return 0;
+
+        case WM_CHAR:
+        case WM_SYSCHAR:
+        case WM_DEADCHAR:
+            // Suppress default system beep on Alt+<key> or regular character keys.
+            return 0;
+
+        default:
+            break;
+    }
+    return ::DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
 void SettingsWindow::BuildControls() noexcept {
     auto add_label = [&](const wchar_t* txt, int x, int y, int w) {
         CreateCtrl(0, L"STATIC", txt, SS_LEFT | SS_CENTERIMAGE, x, y, w, 22, 0);
     };
 
-    // Card 1: Global Hotkeys (card y = 72..172)
+    // Card 1: Global Hotkeys (card y = 70..170) — press-to-record boxes
     add_label(L"\u667A\u80FD\u6846\u9009:", 32, 102, 76);
-    CreateCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 112, 101, 140, 24, kEditHkSelect);
+    CreateHotkeyBox(0, 112, 100, 140, 26, kEditHkSelect);
     add_label(L"\u622A\u56FE:", 284, 102, 76);
-    CreateCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 364, 101, 148, 24, kEditHkSticky);
+    CreateHotkeyBox(1, 364, 100, 148, 26, kEditHkSticky);
     add_label(L"\u5C40\u90E8\u753B\u4E2D\u753B:", 32, 134, 76);
-    CreateCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 112, 133, 140, 24, kEditHkPip);
+    CreateHotkeyBox(2, 112, 132, 140, 26, kEditHkPip);
     add_label(L"\u6781\u901F\u5F55 GIF:", 284, 134, 76);
-    CreateCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 364, 133, 148, 24, kEditHkGif);
+    CreateHotkeyBox(3, 364, 132, 148, 26, kEditHkGif);
 
     // Card 2: Instant GIF (card y = 184..254)
     add_label(L"\u5E27\u7387 (FPS):", 32, 214, 72);
@@ -340,6 +623,11 @@ void SettingsWindow::PaintChrome(HDC hdc) noexcept {
     };
 
     draw_card(70, 170, L"\u5168\u5C40\u5FEB\u6377\u952E");
+    ::SelectObject(hdc, ui_font_.Get());
+    ::SetTextColor(hdc, kColMuted);
+    RECT hk_hint_rc{S(116), S(78), S(516), S(96)};
+    ::DrawTextW(hdc, L"\uFF08\u70B9\u51FB\u8F93\u5165\u6846\u540E\u76F4\u63A5\u6309\u4E0B\u7EC4\u5408\u952E\uFF0CEsc \u53D6\u6D88\uFF09", -1, &hk_hint_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
     draw_card(182, 252, L"\u6781\u901F\u5F55 GIF");
     draw_card(264, 356, L"\u901A\u7528\u4E0E\u753B\u4E2D\u753B");
 
@@ -380,10 +668,21 @@ void SettingsWindow::PopulateFromConfig(const AppConfig& cfg) noexcept {
     HWND d = hwnd_.Get();
     if (d == nullptr) return;
 
-    SetEditUtf8(d, kEditHkSelect, FormatHotkeyChord(cfg.hotkeys.region_select));
-    SetEditUtf8(d, kEditHkSticky, FormatHotkeyChord(cfg.hotkeys.live_sticky));
-    SetEditUtf8(d, kEditHkPip, FormatHotkeyChord(cfg.hotkeys.live_pip));
-    SetEditUtf8(d, kEditHkGif, FormatHotkeyChord(cfg.hotkeys.instant_gif));
+    const HotkeyBinding bindings[4] = {
+        cfg.hotkeys.region_select,
+        cfg.hotkeys.live_sticky,
+        cfg.hotkeys.live_pip,
+        cfg.hotkeys.instant_gif
+    };
+    for (size_t i = 0; i < hotkey_slots_.size(); ++i) {
+        hotkey_slots_[i].binding = bindings[i];
+        hotkey_slots_[i].recording = false;
+        hotkey_slots_[i].preview_mods = kHotkeyModNone;
+        hotkey_slots_[i].need_modifier_hint = false;
+        if (hotkey_slots_[i].hwnd != nullptr) {
+            ::InvalidateRect(hotkey_slots_[i].hwnd, nullptr, FALSE);
+        }
+    }
 
     wchar_t fps_buf[16]{};
     std::swprintf(fps_buf, 16, L"%d", static_cast<int>(cfg.gif.target_fps));
@@ -403,24 +702,48 @@ bool SettingsWindow::CollectAndValidate(AppConfig* out_cfg, std::wstring* err_ms
     HWND d = hwnd_.Get();
     AppConfig cfg = initial_config_;
 
-    auto parse_hk = [&](int id, const wchar_t* label, HotkeyBinding* dst) -> bool {
-        const std::string text = ReadEditUtf8(d, id);
-        auto r = ParseHotkeyChord(text);
-        if (!r.ok()) {
+    auto read_hk = [&](int id, const wchar_t* label, HotkeyBinding* dst) -> bool {
+        const HotkeySlot* slot = FindHotkeySlotById(id);
+        if (slot == nullptr || !slot->binding.IsValid()) {
             if (err_msg != nullptr) {
-                *err_msg = std::wstring(label) + L" \u5FEB\u6377\u952E\u683C\u5F0F\u65E0\u6548\uFF08\u793A\u4F8B\uFF1ACtrl+Shift+A \u6216 Alt+1\uFF09";
+                *err_msg = std::wstring(label) + L" \u5C1A\u672A\u8BBE\u7F6E\u6709\u6548\u5FEB\u6377\u952E\uFF0C\u8BF7\u70B9\u51FB\u8F93\u5165\u6846\u5E76\u6309\u4E0B\u7EC4\u5408\u952E\u3002";
             }
             return false;
         }
-        *dst = r.value();
+        *dst = slot->binding;
         return true;
     };
 
-    if (!parse_hk(kEditHkSelect, L"\u667A\u80FD\u6846\u9009", &cfg.hotkeys.region_select) ||
-        !parse_hk(kEditHkSticky, L"\u622A\u56FE", &cfg.hotkeys.live_sticky) ||
-        !parse_hk(kEditHkPip, L"\u5C40\u90E8\u753B\u4E2D\u753B", &cfg.hotkeys.live_pip) ||
-        !parse_hk(kEditHkGif, L"\u6781\u901F\u5F55 GIF", &cfg.hotkeys.instant_gif)) {
+    if (!read_hk(kEditHkSelect, L"\u667A\u80FD\u6846\u9009", &cfg.hotkeys.region_select) ||
+        !read_hk(kEditHkSticky, L"\u622A\u56FE", &cfg.hotkeys.live_sticky) ||
+        !read_hk(kEditHkPip, L"\u5C40\u90E8\u753B\u4E2D\u753B", &cfg.hotkeys.live_pip) ||
+        !read_hk(kEditHkGif, L"\u6781\u901F\u5F55 GIF", &cfg.hotkeys.instant_gif)) {
         return false;
+    }
+
+    const HotkeyBinding all_hk[4] = {
+        cfg.hotkeys.region_select,
+        cfg.hotkeys.live_sticky,
+        cfg.hotkeys.live_pip,
+        cfg.hotkeys.instant_gif
+    };
+    const wchar_t* all_names[4] = {
+        L"\u667A\u80FD\u6846\u9009",
+        L"\u622A\u56FE",
+        L"\u5C40\u90E8\u753B\u4E2D\u753B",
+        L"\u6781\u901F\u5F55 GIF"
+    };
+    for (size_t i = 0; i < 4; ++i) {
+        for (size_t j = i + 1; j < 4; ++j) {
+            if (all_hk[i] == all_hk[j]) {
+                if (err_msg != nullptr) {
+                    *err_msg = std::wstring(all_names[i]) + L" \u4E0E " + all_names[j] +
+                               L" \u4F7F\u7528\u4E86\u76F8\u540C\u7684\u5FEB\u6377\u952E\uFF08" +
+                               Utf8ToWideLossy(FormatHotkeyChord(all_hk[i])) + L"\uFF09\uFF0C\u8BF7\u5206\u522B\u8BBE\u7F6E\u3002";
+                }
+                return false;
+            }
+        }
     }
 
     const std::string fps_s = ReadComboUtf8(d, kComboGifFps);
@@ -456,6 +779,10 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM
     switch (msg) {
         case WM_ERASEBKGND:
             return 1;
+
+        case WM_LBUTTONDOWN:
+            ::SetFocus(hwnd);
+            return 0;
 
         case WM_PAINT: {
             PAINTSTRUCT ps{};
@@ -508,10 +835,17 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM
             ::DestroyWindow(hwnd);
             return 0;
 
-        case WM_NCDESTROY:
+        case WM_NCDESTROY: {
+            CloseCallback cb = std::move(on_close_);
+            on_close_ = nullptr;
+            hotkey_slots_ = {};
             hwnd_.Release();
             ReleaseThemeResources();
+            if (cb) {
+                cb();
+            }
             break;
+        }
 
         default:
             break;

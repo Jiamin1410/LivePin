@@ -573,13 +573,29 @@ void Application::OnTrayCommand(TrayCommand cmd) {
 }
 
 void Application::OpenSettingsWindow() {
+    const bool already_open = settings_window_.IsOpen();
     config_.start_with_windows = IsWindowsAutostartEnabled();
+    if (!already_open) {
+        // Temporarily suspend global hotkeys so pressing existing chords (e.g. Alt+1)
+        // is captured directly by the Settings hotkey recorder instead of triggering actions.
+        hotkey_manager_.UnregisterAll();
+    }
     const Status st = settings_window_.Show(
         hinstance_,
         nullptr,
         config_,
-        [this](const AppConfig& next_cfg) { return ApplyAndSaveConfiguration(next_cfg); });
+        [this](const AppConfig& next_cfg) { return ApplyAndSaveConfiguration(next_cfg); },
+        [this]() {
+            if (initialized_ && host_hwnd_.IsValid()) {
+                hotkey_manager_.ApplyConfig(config_.hotkeys);
+                tray_controller_.UpdateHotkeyStatus(hotkey_manager_.Entries());
+            }
+        });
     if (!st.ok()) {
+        if (!already_open) {
+            hotkey_manager_.ApplyConfig(config_.hotkeys);
+            tray_controller_.UpdateHotkeyStatus(hotkey_manager_.Entries());
+        }
         LIVEPIN_LOG_WARN("App", "Failed to open SettingsWindow: %s", st.message.c_str());
     }
 }
