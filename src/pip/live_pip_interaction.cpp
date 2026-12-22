@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cwchar>
 
+#include "livepin/core/i18n.h"
 #include "livepin/platform/win32_dpi.h"
 
 namespace livepin {
@@ -56,15 +57,16 @@ void LivePipWindow::ShowContextMenu(POINT screen_pt) noexcept {
         return;
     }
 
-    ::AppendMenuW(menu.Get(), MF_STRING, kCmdConvertToSticky, L"\u8F6C\u4E3A\u9759\u6001\u8D34\u7EB8\uFF08\u6807\u6CE8 / OCR\uFF09 (E)");
+    ::AppendMenuW(menu.Get(), MF_STRING, kCmdConvertToSticky,
+                  Tr(L"\u8F6C\u4E3A\u9759\u6001\u8D34\u7EB8\uFF08\u6807\u6CE8 / OCR\uFF09 (E)", L"Convert to Sticky (Annotate / OCR) (E)"));
 
     UniqueMenu watch_sub(::CreatePopupMenu());
     if (watch_sub.IsValid()) {
         const PipWatchMode wm = watch_detector_.Mode();
-        ::AppendMenuW(watch_sub.Get(), MF_STRING | (wm == PipWatchMode::kOff ? MF_CHECKED : 0), kCmdWatchOff, L"\u5173\u95ED\u76D1\u63A7");
-        ::AppendMenuW(watch_sub.Get(), MF_STRING | (wm == PipWatchMode::kAlertOnChange ? MF_CHECKED : 0), kCmdWatchOnChange, L"\u753B\u9762\u53D8\u5316\u65F6\u63D0\u9192\uFF08\u65E5\u5FD7 / \u544A\u8B66\uFF09");
-        ::AppendMenuW(watch_sub.Get(), MF_STRING | (wm == PipWatchMode::kAlertOnIdle ? MF_CHECKED : 0), kCmdWatchOnIdle, L"\u6EDA\u52A8\u505C\u6B62\u540E\u63D0\u9192\uFF08\u7F16\u8BD1 / \u4E0B\u8F7D\u5B8C\u6210\uFF09");
-        ::AppendMenuW(menu.Get(), MF_POPUP, reinterpret_cast<UINT_PTR>(watch_sub.Release()), L"\u533A\u57DF\u53D8\u5316\u63D0\u9192 (Smart Watch)");
+        ::AppendMenuW(watch_sub.Get(), MF_STRING | (wm == PipWatchMode::kOff ? MF_CHECKED : 0), kCmdWatchOff, Tr(L"\u5173\u95ED\u76D1\u63A7", L"Watch Off"));
+        ::AppendMenuW(watch_sub.Get(), MF_STRING | (wm == PipWatchMode::kAlertOnChange ? MF_CHECKED : 0), kCmdWatchOnChange, Tr(L"\u753B\u9762\u53D8\u5316\u65F6\u63D0\u9192\uFF08\u65E5\u5FD7 / \u544A\u8B66\uFF09", L"Alert on Change (Logs / Alerts)"));
+        ::AppendMenuW(watch_sub.Get(), MF_STRING | (wm == PipWatchMode::kAlertOnIdle ? MF_CHECKED : 0), kCmdWatchOnIdle, Tr(L"\u6EDA\u52A8\u505C\u6B62\u540E\u63D0\u9192\uFF08\u7F16\u8BD1 / \u4E0B\u8F7D\u5B8C\u6210\uFF09", L"Alert on Idle (Build / Download Done)"));
+        ::AppendMenuW(menu.Get(), MF_POPUP, reinterpret_cast<UINT_PTR>(watch_sub.Release()), Tr(L"\u533A\u57DF\u53D8\u5316\u63D0\u9192 (Smart Watch)", L"Smart Watch Alerts"));
     }
 
     ::SetForegroundWindow(hwnd_.Get());

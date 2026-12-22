@@ -32,6 +32,7 @@ enum class TrayCommand : uint32_t {
     kRestoreLatestCapture = 2013,
     kOpenRecentCaptures = 2014,
     kOpenSettings = 2009,
+    kToggleLanguage = 2015,
     kReloadConfig = 2010,
     kOpenConfigFolder = 2011,
     kExitApp = 2099
@@ -59,6 +60,7 @@ public:
     void UpdateStickySessionCount(size_t active_stickies) noexcept;
     void UpdatePinnedHiddenState(bool hidden) noexcept;
     void UpdateRecentCaptureCount(size_t recent_count) noexcept;
+    void UpdateTooltip(std::wstring_view tooltip) noexcept;
     Status ShowBalloonNotification(std::wstring_view title, std::wstring_view info) noexcept;
 
     // Handles custom tray callback messages and Explorer "TaskbarCreated" recovery.

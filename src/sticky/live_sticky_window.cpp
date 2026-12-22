@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "livepin/core/i18n.h"
 #include "livepin/core/pip_math.h"
 #include "livepin/core/utf8.h"
 #include "livepin/platform/win32_dpi.h"
@@ -205,13 +206,14 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
                 ocr_doc_ = res.TakeValue();
                 ocr_ready_ = true;
                 if (ocr_doc_.Empty()) {
-                    ShowBannerStatus(L"\u672A\u5728\u8D34\u7EB8\u4E2D\u68C0\u6D4B\u5230\u6587\u5B57");
+                    ShowBannerStatus(Tr(L"\u672A\u5728\u8D34\u7EB8\u4E2D\u68C0\u6D4B\u5230\u6587\u5B57", L"No text detected"));
                 } else {
                     live_text_active_ = true;
                     wchar_t msg_buf[96]{};
                     std::swprintf(
                         msg_buf, 96,
-                        L"\u2713 \u5DF2\u8BC6\u522B %u \u884C\u6587\u5B57 (%.0f ms)\uFF0C\u8BF7\u5212\u9009\u540E Ctrl+C \u590D\u5236",
+                        Tr(L"\u2713 \u5DF2\u8BC6\u522B %u \u884C\u6587\u5B57 (%.0f ms)\uFF0C\u8BF7\u5212\u9009\u540E Ctrl+C \u590D\u5236",
+                           L"\u2713 Found %u lines (%.0f ms); drag to select, Ctrl+C to copy"),
                         static_cast<unsigned>(ocr_doc_.lines.size()), ocr_doc_.elapsed_ms);
                     ShowBannerStatus(msg_buf, 2400);
                 }

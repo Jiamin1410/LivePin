@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <vector>
 
+#include "livepin/core/i18n.h"
 #include "livepin/core/utf8.h"
 #include "livepin/gif/screen_capturer.h"
 #include "livepin/platform/autostart.h"
@@ -131,6 +132,7 @@ Status Application::ResolvePathsAndLoadConfig(const std::string& custom_config_p
             "Config parse/read failed (%s); falling back to safe defaults",
             loaded.status().message.c_str());
     }
+    SetUiLanguage(ParseUiLanguage(config_.ui_language));
     return Status::Ok();
 }
 
@@ -240,7 +242,8 @@ Status Application::Initialize(HINSTANCE hinstance, const AppLaunchOptions& opti
     pip_manager_.SetFrameActionCallback([this](uint32_t /*sid*/, PipFrameSnapshot snap, bool convert_to_sticky) {
         if (snap.bgra_pixels.empty() || snap.width <= 0 || snap.height <= 0) return;
         const uint32_t capture_id = RecordRecentCapture(
-            convert_to_sticky ? "\xE7\x94\xBB\xE4\xB8\xAD\xE7\x94\xBB\xE8\xB4\xB4\xE7\xBA\xB8" : "\xE7\x94\xBB\xE4\xB8\xAD\xE7\x94\xBB\xE5\xA4\x8D\xE5\x88\xB6",
+            convert_to_sticky ? TrUtf8("\xE7\x94\xBB\xE4\xB8\xAD\xE7\x94\xBB\xE8\xB4\xB4\xE7\xBA\xB8", "PiP Sticky")
+                              : TrUtf8("\xE7\x94\xBB\xE4\xB8\xAD\xE7\x94\xBB\xE5\xA4\x8D\xE5\x88\xB6", "PiP Copy"),
             snap.screen_rect,
             snap.width,
             snap.height,
@@ -249,25 +252,33 @@ Status Application::Initialize(HINSTANCE hinstance, const AppLaunchOptions& opti
             auto st = sticky_manager_.CreateFromBgra(
                 snap.screen_rect, std::move(snap.bgra_pixels), snap.width, snap.height, config_, capture_id);
             if (!st.ok()) {
-                tray_controller_.ShowBalloonNotification(L"\u8F6C\u8D34\u7EB8\u5931\u8D25", Utf8ToWideLossy(st.status().message));
+                tray_controller_.ShowBalloonNotification(Tr(L"\u8F6C\u8D34\u7EB8\u5931\u8D25", L"Convert to Sticky Failed"), Utf8ToWideLossy(st.status().message));
             }
         } else {
             const Status cb = WriteStickyImageToClipboard(
                 host_hwnd_.Get(), snap.bgra_pixels.data(), snap.width, snap.height, snap.width * 4);
             if (cb.ok()) {
-                tray_controller_.ShowBalloonNotification(L"\u753B\u4E2D\u753B\u5DF2\u590D\u5236", L"\u5F53\u524D\u753B\u9762\u5DF2\u5199\u5165\u526A\u8D34\u677F\uFF0C\u53EF\u76F4\u63A5 Ctrl+V \u7C98\u8D34");
+                tray_controller_.ShowBalloonNotification(
+                    Tr(L"\u753B\u4E2D\u753B\u5DF2\u590D\u5236", L"PiP Frame Copied"),
+                    Tr(L"\u5F53\u524D\u753B\u9762\u5DF2\u5199\u5165\u526A\u8D34\u677F\uFF0C\u53EF\u76F4\u63A5 Ctrl+V \u7C98\u8D34", L"Current frame copied to clipboard. Press Ctrl+V to paste."));
             } else {
-                tray_controller_.ShowBalloonNotification(L"\u590D\u5236\u5931\u8D25", Utf8ToWideLossy(cb.message));
+                tray_controller_.ShowBalloonNotification(Tr(L"\u590D\u5236\u5931\u8D25", L"Copy Failed"), Utf8ToWideLossy(cb.message));
             }
         }
     });
     pip_manager_.SetWatchAlertCallback([this](uint32_t sid, RegionWatchEvent ev) {
         wchar_t title[64]{};
-        std::swprintf(title, 64, L"LivePin \u753B\u4E2D\u753B #%u \u76D1\u63A7\u63D0\u9192", static_cast<unsigned>(sid));
+        std::swprintf(title, 64, Tr(L"LivePin \u753B\u4E2D\u753B #%u \u76D1\u63A7\u63D0\u9192", L"LivePin PiP #%u Watch Alert"), static_cast<unsigned>(sid));
         if (ev == RegionWatchEvent::kBecameIdle) {
-            tray_controller_.ShowBalloonNotification(title, L"\u76D1\u63A7\u533A\u57DF\u5DF2\u505C\u6B62\u53D8\u52A8\uFF08\u7F16\u8BD1 / \u4E0B\u8F7D\u6216\u4EFB\u52A1\u53EF\u80FD\u5DF2\u5B8C\u6210\uFF09");
+            tray_controller_.ShowBalloonNotification(
+                title,
+                Tr(L"\u76D1\u63A7\u533A\u57DF\u5DF2\u505C\u6B62\u53D8\u52A8\uFF08\u7F16\u8BD1 / \u4E0B\u8F7D\u6216\u4EFB\u52A1\u53EF\u80FD\u5DF2\u5B8C\u6210\uFF09",
+                   L"Watched region stopped changing (build / download may be finished)."));
         } else if (ev == RegionWatchEvent::kChanged) {
-            tray_controller_.ShowBalloonNotification(title, L"\u68C0\u6D4B\u5230\u76D1\u63A7\u533A\u57DF\u753B\u9762\u53D1\u751F\u53D8\u5316");
+            tray_controller_.ShowBalloonNotification(
+                title,
+                Tr(L"\u68C0\u6D4B\u5230\u76D1\u63A7\u533A\u57DF\u753B\u9762\u53D1\u751F\u53D8\u5316",
+                   L"Visual change detected in watched region."));
         }
     });
 
@@ -311,7 +322,7 @@ Status Application::Initialize(HINSTANCE hinstance, const AppLaunchOptions& opti
     if (Status tray_st = tray_controller_.Initialize(
             host_hwnd_.Get(),
             hinstance_,
-            L"LivePin - 动态屏幕效率工具");
+            Tr(L"LivePin - 动态屏幕效率工具", L"LivePin - Native Screen Utility"));
         !tray_st.ok()) {
         selector_overlay_.Shutdown();
         hotkey_manager_.UnregisterAll();
@@ -560,7 +571,7 @@ void Application::OnSelectionCompleted(const SelectionOutcome& outcome) {
         auto pip_res = pip_manager_.CreateSession(outcome, config_.pip);
         if (!pip_res.ok()) {
             tray_controller_.ShowBalloonNotification(
-                L"画中画创建失败",
+                Tr(L"画中画创建失败", L"Live PiP Failed"),
                 Utf8ToWideLossy(pip_res.status().message));
         }
         return;
@@ -569,7 +580,7 @@ void Application::OnSelectionCompleted(const SelectionOutcome& outcome) {
         const Status gif_st = gif_recorder_.StartRecording(outcome.selection_rect, config_.gif);
         if (!gif_st.ok()) {
             tray_controller_.ShowBalloonNotification(
-                L"极速录 GIF 启动失败",
+                Tr(L"极速录 GIF 启动失败", L"GIF Recording Failed"),
                 Utf8ToWideLossy(gif_st.message));
         }
         return;
@@ -580,41 +591,43 @@ void Application::OnSelectionCompleted(const SelectionOutcome& outcome) {
         const PhysicalRect& rect = outcome.selection_rect;
         auto capturer = CreateScreenCapturer(rect, true);
         if (!capturer) {
-            tray_controller_.ShowBalloonNotification(L"截图失败", L"无法初始化屏幕采集器");
+            tray_controller_.ShowBalloonNotification(Tr(L"截图失败", L"Capture Failed"), Tr(L"无法初始化屏幕采集器", L"Could not initialize screen capturer"));
             return;
         }
         std::vector<uint8_t> pixels(static_cast<size_t>(rect.width) * static_cast<size_t>(rect.height) * 4u, 0);
         const Status cap_st = capturer->CaptureInto(pixels.data(), rect.width * 4);
         if (!cap_st.ok()) {
-            tray_controller_.ShowBalloonNotification(L"截图失败", Utf8ToWideLossy(cap_st.message));
+            tray_controller_.ShowBalloonNotification(Tr(L"截图失败", L"Capture Failed"), Utf8ToWideLossy(cap_st.message));
             return;
         }
 
         if (outcome.action == SelectorAction::kConfirmLiveSticky) {
-            const uint32_t capture_id = RecordRecentCapture("\xE8\xB4\xB4\xE7\xBA\xB8", rect, rect.width, rect.height, pixels);
+            const uint32_t capture_id = RecordRecentCapture(TrUtf8("\xE8\xB4\xB4\xE7\xBA\xB8", "Sticky"), rect, rect.width, rect.height, pixels);
             auto sticky_res = sticky_manager_.CreateFromBgra(
                 rect, std::move(pixels), rect.width, rect.height, config_, capture_id);
             if (!sticky_res.ok()) {
                 tray_controller_.ShowBalloonNotification(
-                    L"活贴纸创建失败",
+                    Tr(L"活贴纸创建失败", L"Sticky Creation Failed"),
                     Utf8ToWideLossy(sticky_res.status().message));
             }
             return;
         }
 
         if (outcome.action == SelectorAction::kConfirmCopyImage) {
-            RecordRecentCapture("\xE6\xA1\x86\xE9\x80\x89\xE5\xA4\x8D\xE5\x88\xB6", rect, rect.width, rect.height, pixels);
+            RecordRecentCapture(TrUtf8("\xE6\xA1\x86\xE9\x80\x89\xE5\xA4\x8D\xE5\x88\xB6", "Copy"), rect, rect.width, rect.height, pixels);
             const Status cb_st = WriteStickyImageToClipboard(
                 host_hwnd_.Get(), pixels.data(), rect.width, rect.height, rect.width * 4);
             if (cb_st.ok()) {
-                tray_controller_.ShowBalloonNotification(L"截图已复制", L"选区图片已写入剪贴板，可直接 Ctrl+V 粘贴");
+                tray_controller_.ShowBalloonNotification(
+                    Tr(L"截图已复制", L"Screenshot Copied"),
+                    Tr(L"选区图片已写入剪贴板，可直接 Ctrl+V 粘贴", L"Copied to clipboard. Press Ctrl+V to paste."));
             } else {
-                tray_controller_.ShowBalloonNotification(L"复制失败", Utf8ToWideLossy(cb_st.message));
+                tray_controller_.ShowBalloonNotification(Tr(L"复制失败", L"Copy Failed"), Utf8ToWideLossy(cb_st.message));
             }
             return;
         }
 
-        RecordRecentCapture("\xE6\xA1\x86\xE9\x80\x89\xE4\xBF\x9D\xE5\xAD\x98", rect, rect.width, rect.height, pixels);
+        RecordRecentCapture(TrUtf8("\xE6\xA1\x86\xE9\x80\x89\xE4\xBF\x9D\xE5\xAD\x98", "Save"), rect, rect.width, rect.height, pixels);
         SYSTEMTIME st{};
         ::GetLocalTime(&st);
         wchar_t file_buf[MAX_PATH]{};
@@ -632,7 +645,8 @@ void Application::OnSelectionCompleted(const SelectionOutcome& outcome) {
         OPENFILENAMEW ofn{};
         ofn.lStructSize = sizeof(ofn);
         ofn.hwndOwner = host_hwnd_.Get();
-        ofn.lpstrFilter = L"PNG \u56FE\u7247 (*.png)\0*.png\0\u6240\u6709\u6587\u4EF6 (*.*)\0*.*\0";
+        ofn.lpstrFilter = Tr(L"PNG \u56FE\u7247 (*.png)\0*.png\0\u6240\u6709\u6587\u4EF6 (*.*)\0*.*\0",
+                             L"PNG Image (*.png)\0*.png\0All Files (*.*)\0*.*\0");
         ofn.lpstrFile = file_buf;
         ofn.nMaxFile = MAX_PATH;
         ofn.lpstrDefExt = L"png";
@@ -641,9 +655,9 @@ void Application::OnSelectionCompleted(const SelectionOutcome& outcome) {
             const Status save_st = SaveBgraImageToPngFile(
                 file_buf, pixels.data(), rect.width, rect.height, rect.width * 4);
             if (save_st.ok()) {
-                tray_controller_.ShowBalloonNotification(L"截图已保存", file_buf);
+                tray_controller_.ShowBalloonNotification(Tr(L"截图已保存", L"Screenshot Saved"), file_buf);
             } else {
-                tray_controller_.ShowBalloonNotification(L"保存失败", Utf8ToWideLossy(save_st.message));
+                tray_controller_.ShowBalloonNotification(Tr(L"保存失败", L"Save Failed"), Utf8ToWideLossy(save_st.message));
             }
         }
         return;
@@ -696,6 +710,9 @@ void Application::OnTrayCommand(TrayCommand cmd) {
             break;
         case TrayCommand::kOpenSettings:
             OpenSettingsWindow();
+            break;
+        case TrayCommand::kToggleLanguage:
+            ToggleUiLanguage();
             break;
         case TrayCommand::kReloadConfig:
             ReloadConfiguration();
@@ -778,7 +795,9 @@ void Application::HandleRecentCaptureAction(uint32_t capture_id, RecentCaptureAc
         const Status cb = WriteStickyImageToClipboard(
             host_hwnd_.Get(), item->bgra_pixels.data(), item->width, item->height, item->width * 4);
         if (cb.ok()) {
-            tray_controller_.ShowBalloonNotification(L"\u5DF2\u91CD\u65B0\u590D\u5236\u622A\u56FE", L"\u56FE\u7247\u5DF2\u5199\u5165\u526A\u8D34\u677F\uFF0C\u53EF\u76F4\u63A5 Ctrl+V \u7C98\u8D34");
+            tray_controller_.ShowBalloonNotification(
+                Tr(L"\u5DF2\u91CD\u65B0\u590D\u5236\u622A\u56FE", L"Capture Copied"),
+                Tr(L"\u56FE\u7247\u5DF2\u5199\u5165\u526A\u8D34\u677F\uFF0C\u53EF\u76F4\u63A5 Ctrl+V \u7C98\u8D34", L"Image copied to clipboard. Press Ctrl+V to paste."));
         }
         return;
     }
@@ -791,7 +810,7 @@ void Application::HandleRecentCaptureAction(uint32_t capture_id, RecentCaptureAc
         auto st = sticky_manager_.CreateFromBgra(
             snap_rect, std::move(snap_pixels), snap_w, snap_h, config_, capture_id);
         if (!st.ok()) {
-            tray_controller_.ShowBalloonNotification(L"\u6062\u590D\u8D34\u7EB8\u5931\u8D25", Utf8ToWideLossy(st.status().message));
+            tray_controller_.ShowBalloonNotification(Tr(L"\u6062\u590D\u8D34\u7EB8\u5931\u8D25", L"Restore Sticky Failed"), Utf8ToWideLossy(st.status().message));
         }
         return;
     }
@@ -819,7 +838,8 @@ void Application::HandleRecentCaptureAction(uint32_t capture_id, RecentCaptureAc
         OPENFILENAMEW ofn{};
         ofn.lStructSize = sizeof(ofn);
         ofn.hwndOwner = recent_window_.IsOpen() ? recent_window_.Hwnd() : host_hwnd_.Get();
-        ofn.lpstrFilter = L"PNG \u56FE\u7247 (*.png)\0*.png\0\u6240\u6709\u6587\u4EF6 (*.*)\0*.*\0";
+        ofn.lpstrFilter = Tr(L"PNG \u56FE\u7247 (*.png)\0*.png\0\u6240\u6709\u6587\u4EF6 (*.*)\0*.*\0",
+                             L"PNG Image (*.png)\0*.png\0All Files (*.*)\0*.*\0");
         ofn.lpstrFile = file_buf;
         ofn.nMaxFile = MAX_PATH;
         ofn.lpstrDefExt = L"png";
@@ -828,9 +848,9 @@ void Application::HandleRecentCaptureAction(uint32_t capture_id, RecentCaptureAc
             const Status save_st = SaveBgraImageToPngFile(
                 file_buf, snap_pixels.data(), snap_w, snap_h, snap_w * 4);
             if (save_st.ok()) {
-                tray_controller_.ShowBalloonNotification(L"\u622A\u56FE\u5DF2\u4FDD\u5B58", file_buf);
+                tray_controller_.ShowBalloonNotification(Tr(L"\u622A\u56FE\u5DF2\u4FDD\u5B58", L"Screenshot Saved"), file_buf);
             } else {
-                tray_controller_.ShowBalloonNotification(L"\u4FDD\u5B58\u5931\u8D25", Utf8ToWideLossy(save_st.message));
+                tray_controller_.ShowBalloonNotification(Tr(L"\u4FDD\u5B58\u5931\u8D25", L"Save Failed"), Utf8ToWideLossy(save_st.message));
             }
         }
     }
@@ -847,6 +867,23 @@ void Application::ToggleHideAllPinnedWindows() {
     sticky_manager_.SetAllWindowsHidden(pinned_hidden_);
     tray_controller_.UpdatePinnedHiddenState(pinned_hidden_);
     LIVEPIN_LOG_INFO("App", "Pinned windows visibility toggled: hidden=%s", pinned_hidden_ ? "true" : "false");
+}
+
+void Application::ToggleUiLanguage() {
+    const UiLanguage next = IsEnglishUi() ? UiLanguage::kZhCn : UiLanguage::kEnUs;
+    config_.ui_language = UiLanguageToCode(next);
+    SetUiLanguage(next);
+    (void)SaveAppConfigToFileAtomic(config_path_, config_);
+    tray_controller_.UpdateTooltip(Tr(L"LivePin - 动态屏幕效率工具", L"LivePin - Native Screen Utility"));
+    recent_window_.Refresh();
+    if (settings_window_.IsOpen()) {
+        settings_window_.Close();
+        OpenSettingsWindow();
+    }
+    LIVEPIN_LOG_INFO("App", "Switched UI language to %s", config_.ui_language.c_str());
+    tray_controller_.ShowBalloonNotification(
+        Tr(L"语言已切换", L"Language Switched"),
+        Tr(L"界面语言已切换为简体中文", L"Interface language switched to English."));
 }
 
 void Application::OpenSettingsWindow() {
@@ -887,11 +924,11 @@ bool Application::ApplyAndSaveConfiguration(const AppConfig& next_config) {
                 if (!conflicts.empty()) conflicts += L"\n";
                 conflicts += L"  \u2022 ";
                 switch (entry.action) {
-                    case HotkeyAction::kRegionSelect: conflicts += L"\u667A\u80FD\u6846\u9009"; break;
-                    case HotkeyAction::kLiveSticky: conflicts += L"\u622A\u56FE"; break;
-                    case HotkeyAction::kLivePip: conflicts += L"\u5C40\u90E8\u753B\u4E2D\u753B"; break;
-                    case HotkeyAction::kInstantGif: conflicts += L"\u6781\u901F\u5F55 GIF"; break;
-                    case HotkeyAction::kToggleHideAll: conflicts += L"\u9690\u85CF\u7F6E\u9876\u7A97"; break;
+                    case HotkeyAction::kRegionSelect: conflicts += Tr(L"\u667A\u80FD\u6846\u9009", L"Region Selector"); break;
+                    case HotkeyAction::kLiveSticky: conflicts += Tr(L"\u622A\u56FE", L"Screenshot"); break;
+                    case HotkeyAction::kLivePip: conflicts += Tr(L"\u5C40\u90E8\u753B\u4E2D\u753B", L"Live PiP"); break;
+                    case HotkeyAction::kInstantGif: conflicts += Tr(L"\u6781\u901F\u5F55 GIF", L"Record GIF"); break;
+                    case HotkeyAction::kToggleHideAll: conflicts += Tr(L"\u9690\u85CF\u7F6E\u9876\u7A97", L"Hide Pinned"); break;
                 }
                 conflicts += L" (" + Utf8ToWideLossy(FormatHotkeyChord(entry.binding)) + L")";
             }
@@ -901,13 +938,16 @@ bool Application::ApplyAndSaveConfiguration(const AppConfig& next_config) {
         hotkey_manager_.UnregisterAll();
 
         const std::wstring msg =
-            L"\u4EE5\u4E0B\u5FEB\u6377\u952E\u5DF2\u88AB\u7CFB\u7EDF\u6216\u5176\u4ED6\u8F6F\u4EF6\u5360\u7528\uFF0C\u672A\u4FDD\u5B58\u66F4\u6539\uFF1A\n\n" +
+            std::wstring(Tr(
+                L"\u4EE5\u4E0B\u5FEB\u6377\u952E\u5DF2\u88AB\u7CFB\u7EDF\u6216\u5176\u4ED6\u8F6F\u4EF6\u5360\u7528\uFF0C\u672A\u4FDD\u5B58\u66F4\u6539\uFF1A\n\n",
+                L"The following hotkeys are already in use by the system or another app. Changes were not saved:\n\n")) +
             conflicts +
-            L"\n\n\u8BF7\u70B9\u51FB\u5BF9\u5E94\u8F93\u5165\u6846\u91CD\u65B0\u5F55\u5236\u5176\u4ED6\u7EC4\u5408\u952E\u3002";
+            Tr(L"\n\n\u8BF7\u70B9\u51FB\u5BF9\u5E94\u8F93\u5165\u6846\u91CD\u65B0\u5F55\u5236\u5176\u4ED6\u7EC4\u5408\u952E\u3002",
+               L"\n\nClick the corresponding box to record a different shortcut.");
         ::MessageBoxW(
             settings_window_.Hwnd(),
             msg.c_str(),
-            L"LivePin \u5FEB\u6377\u952E\u51B2\u7A81",
+            Tr(L"LivePin \u5FEB\u6377\u952E\u51B2\u7A81", L"LivePin Hotkey Conflict"),
             MB_ICONWARNING | MB_OK);
         return false;
     }
@@ -919,15 +959,17 @@ bool Application::ApplyAndSaveConfiguration(const AppConfig& next_config) {
         ::MessageBoxW(
             settings_window_.Hwnd(),
             Utf8ToWideLossy(save_st.message).c_str(),
-            L"LivePin \u4FDD\u5B58\u914D\u7F6E\u5931\u8D25",
+            Tr(L"LivePin \u4FDD\u5B58\u914D\u7F6E\u5931\u8D25", L"LivePin Save Config Failed"),
             MB_ICONERROR | MB_OK);
         return false;
     }
 
     config_ = next_config;
+    SetUiLanguage(ParseUiLanguage(config_.ui_language));
     Logger::Instance().SetMinLevel(ParseLogLevel(config_.log_level));
     recent_captures_.SetEnabled(config_.recent_captures_enabled);
     tray_controller_.UpdateRecentCaptureCount(recent_captures_.Count());
+    tray_controller_.UpdateTooltip(Tr(L"LivePin - 动态屏幕效率工具", L"LivePin - Native Screen Utility"));
     recent_window_.Refresh();
     tray_controller_.UpdateHotkeyStatus(hotkey_manager_.Entries());
 
@@ -937,7 +979,9 @@ bool Application::ApplyAndSaveConfiguration(const AppConfig& next_config) {
     }
 
     LIVEPIN_LOG_INFO("App", "Settings saved and applied live");
-    tray_controller_.ShowBalloonNotification(L"LivePin \u8BBE\u7F6E\u5DF2\u751F\u6548", L"\u65B0\u7684\u5FEB\u6377\u952E\u4E0E\u53C2\u6570\u5DF2\u4FDD\u5B58\u5E76\u5B9E\u65F6\u5E94\u7528");
+    tray_controller_.ShowBalloonNotification(
+        Tr(L"LivePin \u8BBE\u7F6E\u5DF2\u751F\u6548", L"LivePin Settings Applied"),
+        Tr(L"\u65B0\u7684\u5FEB\u6377\u952E\u4E0E\u53C2\u6570\u5DF2\u4FDD\u5B58\u5E76\u5B9E\u65F6\u5E94\u7528", L"Settings saved and applied live."));
     return true;
 }
 
@@ -945,18 +989,20 @@ void Application::ReloadConfiguration() {
     auto loaded = LoadAppConfigFromFile(config_path_);
     if (!loaded.ok()) {
         LIVEPIN_LOG_WARN("App", "Failed to reload config: %s", loaded.status().message.c_str());
-        tray_controller_.ShowBalloonNotification(L"LivePin 配置重载失败", Utf8ToWideLossy(loaded.status().message));
+        tray_controller_.ShowBalloonNotification(Tr(L"LivePin 配置重载失败", L"Config Reload Failed"), Utf8ToWideLossy(loaded.status().message));
         return;
     }
     config_ = loaded.TakeValue();
+    SetUiLanguage(ParseUiLanguage(config_.ui_language));
     Logger::Instance().SetMinLevel(ParseLogLevel(config_.log_level));
     recent_captures_.SetEnabled(config_.recent_captures_enabled);
     tray_controller_.UpdateRecentCaptureCount(recent_captures_.Count());
+    tray_controller_.UpdateTooltip(Tr(L"LivePin - 动态屏幕效率工具", L"LivePin - Native Screen Utility"));
     recent_window_.Refresh();
     hotkey_manager_.ApplyConfig(config_.hotkeys);
     tray_controller_.UpdateHotkeyStatus(hotkey_manager_.Entries());
     LIVEPIN_LOG_INFO("App", "Configuration reloaded successfully");
-    tray_controller_.ShowBalloonNotification(L"LivePin", L"配置文件与全局快捷键已重新加载");
+    tray_controller_.ShowBalloonNotification(L"LivePin", Tr(L"配置文件与全局快捷键已重新加载", L"Configuration and hotkeys reloaded."));
 }
 
 void Application::OpenConfigurationFolder() const noexcept {

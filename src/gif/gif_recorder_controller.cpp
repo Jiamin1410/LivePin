@@ -4,6 +4,7 @@
 #include <cstdio>
 
 #include "livepin/core/clip_payload.h"
+#include "livepin/core/i18n.h"
 #include "livepin/core/utf8.h"
 #include "livepin/platform/logger.h"
 
@@ -146,7 +147,7 @@ void GifRecorderController::OnRecordingFinished() {
 
     if (!res.success) {
         LIVEPIN_LOG_ERROR("GIF", "GIF recording failed: %s", res.error_message.c_str());
-        hud_.ShowCompletion(L"GIF \u5F55\u5236\u5931\u8D25", false, 2200);
+        hud_.ShowCompletion(Tr(L"GIF \u5F55\u5236\u5931\u8D25", L"GIF recording failed"), false, 2200);
         return;
     }
 
@@ -170,7 +171,7 @@ void GifRecorderController::OnRecordingFinished() {
 
     if (!clip_st.ok()) {
         LIVEPIN_LOG_WARN("GIF", "Clipboard injection failed: %s", clip_st.message.c_str());
-        hud_.ShowCompletion(L"GIF \u5DF2\u4FDD\u5B58\uFF0C\u4F46\u526A\u8D34\u677F\u5199\u5165\u5931\u8D25", false, 2500);
+        hud_.ShowCompletion(Tr(L"GIF \u5DF2\u4FDD\u5B58\uFF0C\u4F46\u526A\u8D34\u677F\u5199\u5165\u5931\u8D25", L"GIF saved, clipboard write failed"), false, 2500);
         return;
     }
 
@@ -181,7 +182,8 @@ void GifRecorderController::OnRecordingFinished() {
         LIVEPIN_LOG_INFO("GIF", "Auto-stopped by max file size circuit breaker (%zu bytes)", res.gif_bytes.size());
         std::swprintf(
             toast, sizeof(toast) / sizeof(toast[0]),
-            L"\u2713 \u5DF2\u8FBE\u4F53\u79EF\u4E0A\u9650\uFF0CGIF \u5DF2\u5B58\u526A\u8D34\u677F (%ls \u00B7 %.1fs)",
+            Tr(L"\u2713 \u5DF2\u8FBE\u4F53\u79EF\u4E0A\u9650\uFF0CGIF \u5DF2\u5B58\u526A\u8D34\u677F (%ls \u00B7 %.1fs)",
+               L"\u2713 Size cap reached; GIF copied (%ls \u00B7 %.1fs)"),
             size_str.c_str(),
             res.duration_s);
         visible_ms = 2600;
@@ -189,14 +191,16 @@ void GifRecorderController::OnRecordingFinished() {
         LIVEPIN_LOG_INFO("GIF", "Auto-stopped by max recording duration limit (%.1fs)", res.duration_s);
         std::swprintf(
             toast, sizeof(toast) / sizeof(toast[0]),
-            L"\u2713 \u5DF2\u8FBE\u65F6\u957F\u4E0A\u9650\uFF0CGIF \u5DF2\u5B58\u526A\u8D34\u677F (%ls \u00B7 %.1fs)",
+            Tr(L"\u2713 \u5DF2\u8FBE\u65F6\u957F\u4E0A\u9650\uFF0CGIF \u5DF2\u5B58\u526A\u8D34\u677F (%ls \u00B7 %.1fs)",
+               L"\u2713 Duration limit reached; GIF copied (%ls \u00B7 %.1fs)"),
             size_str.c_str(),
             res.duration_s);
         visible_ms = 2600;
     } else {
         std::swprintf(
             toast, sizeof(toast) / sizeof(toast[0]),
-            L"\u2713 GIF \u5DF2\u5B58\u5165\u526A\u8D34\u677F (%ls \u00B7 %.1fs)",
+            Tr(L"\u2713 GIF \u5DF2\u5B58\u5165\u526A\u8D34\u677F (%ls \u00B7 %.1fs)",
+               L"\u2713 GIF copied to clipboard (%ls \u00B7 %.1fs)"),
             size_str.c_str(),
             res.duration_s);
     }

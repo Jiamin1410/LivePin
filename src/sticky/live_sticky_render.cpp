@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cwchar>
 
+#include "livepin/core/i18n.h"
 #include "livepin/core/pip_math.h"
 #include "livepin/platform/win32_dpi.h"
 
@@ -205,9 +206,17 @@ void LiveStickyWindow::RebuildToolbarButtons(
         float x = start_x;
         float y = style_y + ScaleDip(2.0f) + (row_h - item_h) * 0.5f;
 
-        static const wchar_t* kColorTips[6] = {
-            L"\u7EA2\u8272", L"\u9EC4\u8272", L"\u7EFF\u8272", L"\u84DD\u8272", L"\u767D\u8272", L"\u9ED1\u8272"};
-        static const wchar_t* kSizeTips[3] = {L"\u7EC6\u7B14\u89E6", L"\u4E2D\u7B14\u89E6", L"\u7C97\u7B14\u89E6"};
+        const wchar_t* kColorTips[6] = {
+            Tr(L"\u7EA2\u8272", L"Red"),
+            Tr(L"\u9EC4\u8272", L"Yellow"),
+            Tr(L"\u7EFF\u8272", L"Green"),
+            Tr(L"\u84DD\u8272", L"Blue"),
+            Tr(L"\u767D\u8272", L"White"),
+            Tr(L"\u9ED1\u8272", L"Black")};
+        const wchar_t* kSizeTips[3] = {
+            Tr(L"\u7EC6\u7B14\u89E6", L"Thin"),
+            Tr(L"\u4E2D\u7B14\u89E6", L"Medium"),
+            Tr(L"\u7C97\u7B14\u89E6", L"Thick")};
 
         for (int i = 0; i < 6; ++i) {
             if (x + item_w > max_x + 0.5f && x > start_x) {
@@ -231,17 +240,17 @@ void LiveStickyWindow::RebuildToolbarButtons(
     const bool has_sel = live_text_active_ && ocr_ready_ && !selection_.IsEmpty();
     struct IconSpec { ToolbarBtn id; const wchar_t* tip; };
     const IconSpec specs[kToolbarIconCount] = {
-        {ToolbarBtn::kExtractText, live_text_active_ ? L"\u9000\u51FA\u9009\u5B57" : L"\u63D0\u53D6\u6587\u5B57 (OCR)"},
-        {ToolbarBtn::kAnnotRect, L"\u753B\u6846"},
-        {ToolbarBtn::kAnnotArrow, L"\u7BAD\u5934"},
-        {ToolbarBtn::kAnnotBrush, L"\u753B\u7B14"},
-        {ToolbarBtn::kAnnotText, L"\u6253\u5B57"},
-        {ToolbarBtn::kAnnotMosaic, L"\u9A6C\u8D5B\u514B\u6253\u7801"},
-        {ToolbarBtn::kAnnotRedact, L"\u7EAF\u8272\u906E\u6321\uFF08\u9690\u79C1\uFF09"},
-        {ToolbarBtn::kAnnotUndo, L"\u64A4\u9500 (Ctrl+Z)"},
-        {ToolbarBtn::kCopyAction, has_sel ? L"\u590D\u5236\u9009\u4E2D\u6587\u5B57 (Ctrl+C)" : L"\u590D\u5236\u622A\u56FE (Ctrl+C)"},
-        {ToolbarBtn::kSaveAction, L"\u4FDD\u5B58 PNG (Ctrl+S)"},
-        {ToolbarBtn::kClose, L"\u5173\u95ED (Esc)"}
+        {ToolbarBtn::kExtractText, live_text_active_ ? Tr(L"\u9000\u51FA\u9009\u5B57", L"Exit OCR") : Tr(L"\u63D0\u53D6\u6587\u5B57 (OCR)", L"Extract Text (OCR)")},
+        {ToolbarBtn::kAnnotRect, Tr(L"\u753B\u6846", L"Rectangle")},
+        {ToolbarBtn::kAnnotArrow, Tr(L"\u7BAD\u5934", L"Arrow")},
+        {ToolbarBtn::kAnnotBrush, Tr(L"\u753B\u7B14", L"Brush")},
+        {ToolbarBtn::kAnnotText, Tr(L"\u6253\u5B57", L"Text")},
+        {ToolbarBtn::kAnnotMosaic, Tr(L"\u9A6C\u8D5B\u514B\u6253\u7801", L"Mosaic")},
+        {ToolbarBtn::kAnnotRedact, Tr(L"\u7EAF\u8272\u906E\u6321\uFF08\u9690\u79C1\uFF09", L"Redact")},
+        {ToolbarBtn::kAnnotUndo, Tr(L"\u64A4\u9500 (Ctrl+Z)", L"Undo (Ctrl+Z)")},
+        {ToolbarBtn::kCopyAction, has_sel ? Tr(L"\u590D\u5236\u9009\u4E2D\u6587\u5B57 (Ctrl+C)", L"Copy Text (Ctrl+C)") : Tr(L"\u590D\u5236\u622A\u56FE (Ctrl+C)", L"Copy Image (Ctrl+C)")},
+        {ToolbarBtn::kSaveAction, Tr(L"\u4FDD\u5B58 PNG (Ctrl+S)", L"Save PNG (Ctrl+S)")},
+        {ToolbarBtn::kClose, Tr(L"\u5173\u95ED (Esc)", L"Close (Esc)")}
     };
 
     const float btn_w = ScaleDip(26.0f);

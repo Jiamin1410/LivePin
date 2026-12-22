@@ -10,6 +10,7 @@
 
 #include <string>
 
+#include "livepin/core/i18n.h"
 #include "livepin/core/utf8.h"
 #include "test_harness.h"
 
@@ -81,6 +82,7 @@ void TestAtomicConfigPersistenceWithUnicodePath() {
 
     livepin::AppConfig cfg = livepin::AppConfig::WithDefaults();
     cfg.start_with_windows = true;
+    cfg.ui_language = "en-US";
     cfg.log_level = "debug";
     cfg.gif.target_fps = 24;
     cfg.pip.default_opacity_percent = 85;
@@ -95,6 +97,7 @@ void TestAtomicConfigPersistenceWithUnicodePath() {
     const auto& loaded = loaded_res.value();
 
     LP_EXPECT_EQ(loaded.start_with_windows, true);
+    LP_EXPECT_EQ(loaded.ui_language, std::string("en-US"));
     LP_EXPECT_EQ(loaded.log_level, std::string("debug"));
     LP_EXPECT_EQ(loaded.gif.target_fps, 24);
     LP_EXPECT_EQ(loaded.pip.default_opacity_percent, 85);
@@ -106,11 +109,32 @@ void TestAtomicConfigPersistenceWithUnicodePath() {
     ::RemoveDirectoryW(sub_dir.c_str());
 }
 
+void TestUiLanguageSwitching() {
+    LP_EXPECT_EQ(livepin::ParseUiLanguage("en-US"), livepin::UiLanguage::kEnUs);
+    LP_EXPECT_EQ(livepin::ParseUiLanguage("EN"), livepin::UiLanguage::kEnUs);
+    LP_EXPECT_EQ(livepin::ParseUiLanguage(" en-gb "), livepin::UiLanguage::kEnUs);
+    LP_EXPECT_EQ(livepin::ParseUiLanguage("zh-CN"), livepin::UiLanguage::kZhCn);
+    LP_EXPECT_EQ(livepin::ParseUiLanguage("unknown"), livepin::UiLanguage::kZhCn);
+    LP_EXPECT_EQ(std::string(livepin::UiLanguageToCode(livepin::UiLanguage::kZhCn)), std::string("zh-CN"));
+    LP_EXPECT_EQ(std::string(livepin::UiLanguageToCode(livepin::UiLanguage::kEnUs)), std::string("en-US"));
+
+    livepin::SetUiLanguage(livepin::UiLanguage::kEnUs);
+    LP_EXPECT_TRUE(livepin::IsEnglishUi());
+    LP_EXPECT_EQ(std::wstring(livepin::Tr(L"中文", L"English")), std::wstring(L"English"));
+    LP_EXPECT_EQ(std::string(livepin::TrUtf8("贴纸", "Sticky")), std::string("Sticky"));
+
+    livepin::SetUiLanguage(livepin::UiLanguage::kZhCn);
+    LP_EXPECT_FALSE(livepin::IsEnglishUi());
+    LP_EXPECT_EQ(std::wstring(livepin::Tr(L"中文", L"English")), std::wstring(L"中文"));
+    LP_EXPECT_EQ(std::string(livepin::TrUtf8("贴纸", "Sticky")), std::string("贴纸"));
+}
+
 }  // namespace
 
 int main() {
     TestRfc8259JsonParser();
     TestHotkeyChordParser();
     TestAtomicConfigPersistenceWithUnicodePath();
+    TestUiLanguageSwitching();
     return livepin_test::FinalizeSuite("test_json_config");
 }

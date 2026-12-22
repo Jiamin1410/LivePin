@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "livepin/core/i18n.h"
 #include "livepin/platform/win32_dpi.h"
 
 #ifndef WDA_EXCLUDEFROMCAPTURE
@@ -354,7 +355,7 @@ void GifRecorderHud::PaintCapsule(HDC hdc) noexcept {
         UniqueBrush stop_br(::CreateSolidBrush(hover_ == HitPart::kStop ? RGB(220, 38, 38) : RGB(239, 68, 68)));
         ::FillRect(mem.Get(), &stop_rc_, stop_br.Get());
         ::SetTextColor(mem.Get(), RGB(255, 255, 255));
-        ::DrawTextW(mem.Get(), L"\u25A0 \u505C\u6B62", -1, &stop_rc_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        ::DrawTextW(mem.Get(), Tr(L"\u25A0 \u505C\u6B62", L"\u25A0 Stop"), -1, &stop_rc_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
         UniqueBrush can_br(::CreateSolidBrush(hover_ == HitPart::kCancel ? RGB(51, 65, 85) : RGB(30, 41, 59)));
         ::FillRect(mem.Get(), &cancel_rc_, can_br.Get());
@@ -364,7 +365,7 @@ void GifRecorderHud::PaintCapsule(HDC hdc) noexcept {
         stop_rc_ = RECT{};
         cancel_rc_ = RECT{};
         ::SetTextColor(mem.Get(), RGB(148, 163, 184));
-        ::DrawTextW(mem.Get(), L"\u6B63\u5728\u5C01\u88C5 GIF\u2026", -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        ::DrawTextW(mem.Get(), Tr(L"\u6B63\u5728\u5C01\u88C5 GIF\u2026", L"Encoding GIF..."), -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     } else if (mode_ == CapsuleMode::kToast) {
         stop_rc_ = RECT{};
         cancel_rc_ = RECT{};

@@ -12,6 +12,7 @@
 #include <cctype>
 #include <cstdlib>
 
+#include "livepin/core/i18n.h"
 #include "livepin/core/utf8.h"
 #include "livepin/platform/raii_handles.h"
 
@@ -162,6 +163,7 @@ Result<AppConfig> ParseAppConfigJson(std::string_view json_text) {
     if (const auto* v = root.Find("schema_version")) cfg.schema_version = static_cast<int32_t>(v->AsInt64(cfg.schema_version));
     if (const auto* v = root.Find("start_with_windows")) cfg.start_with_windows = v->AsBool(cfg.start_with_windows);
     if (const auto* v = root.Find("recent_captures_enabled")) cfg.recent_captures_enabled = v->AsBool(cfg.recent_captures_enabled);
+    if (const auto* v = root.Find("ui_language")) cfg.ui_language = UiLanguageToCode(ParseUiLanguage(v->AsStringOr(cfg.ui_language)));
     if (const auto* v = root.Find("log_level")) cfg.log_level = v->AsStringOr(cfg.log_level);
 
     if (const auto* hk = root.Find("hotkeys"); hk != nullptr && hk->IsObject()) {
@@ -221,6 +223,7 @@ std::string SerializeAppConfigJson(const AppConfig& config) {
     root.Set("schema_version", JsonValue::Int(config.schema_version));
     root.Set("start_with_windows", JsonValue::Bool(config.start_with_windows));
     root.Set("recent_captures_enabled", JsonValue::Bool(config.recent_captures_enabled));
+    root.Set("ui_language", JsonValue::String(UiLanguageToCode(ParseUiLanguage(config.ui_language))));
     root.Set("log_level", JsonValue::String(config.log_level));
 
     JsonValue hk = JsonValue::MakeObject();

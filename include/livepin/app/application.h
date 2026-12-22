@@ -74,6 +74,7 @@ private:
         const std::vector<uint8_t>& bgra_pixels);
     void HandleRecentCaptureAction(uint32_t capture_id, RecentCaptureAction action);
     void ToggleHideAllPinnedWindows();
+    void ToggleUiLanguage();
     bool ApplyAndSaveConfiguration(const AppConfig& next_config);
     void ReloadConfiguration();
     void OpenConfigurationFolder() const noexcept;

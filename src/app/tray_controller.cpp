@@ -7,6 +7,7 @@
 #include <cwchar>
 
 #include "resource.h"
+#include "livepin/core/i18n.h"
 #include "livepin/core/utf8.h"
 #include "livepin/platform/logger.h"
 
@@ -223,6 +224,20 @@ void TrayController::UpdateRecentCaptureCount(size_t recent_count) noexcept {
     recent_capture_count_ = recent_count;
 }
 
+void TrayController::UpdateTooltip(std::wstring_view tooltip) noexcept {
+    tooltip_.assign(tooltip);
+    if (!icon_added_ || owner_hwnd_ == nullptr) {
+        return;
+    }
+    NOTIFYICONDATAW nid{};
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = owner_hwnd_;
+    nid.uID = kTrayIconId;
+    nid.uFlags = NIF_TIP;
+    CopyWideTruncated(nid.szTip, sizeof(nid.szTip) / sizeof(nid.szTip[0]), tooltip_);
+    (void)::Shell_NotifyIconW(NIM_MODIFY, &nid);
+}
+
 Status TrayController::ShowBalloonNotification(std::wstring_view title, std::wstring_view info) noexcept {
     if (!icon_added_ || owner_hwnd_ == nullptr) {
         return Status::Error(ErrorCode::kInvalidArgument, "Tray icon not initialized");
@@ -255,13 +270,14 @@ void TrayController::ShowContextMenu() noexcept {
         return;
     }
 
-    const std::wstring lbl_select = BuildMenuLabel(L"智能框选", HotkeyAction::kRegionSelect, hotkey_entries_);
-    const std::wstring lbl_sticky = BuildMenuLabel(L"截图 (标注/识字)", HotkeyAction::kLiveSticky, hotkey_entries_);
-    const std::wstring lbl_pip = BuildMenuLabel(L"局部画中画置顶 (Live PiP)", HotkeyAction::kLivePip, hotkey_entries_);
-    const std::wstring lbl_gif = BuildMenuLabel(L"极速框选录 GIF", HotkeyAction::kInstantGif, hotkey_entries_);
+    const std::wstring lbl_select = BuildMenuLabel(Tr(L"智能框选", L"Region Selector"), HotkeyAction::kRegionSelect, hotkey_entries_);
+    const std::wstring lbl_sticky = BuildMenuLabel(Tr(L"截图 (标注/识字)", L"Screenshot (Annotate/OCR)"), HotkeyAction::kLiveSticky, hotkey_entries_);
+    const std::wstring lbl_pip = BuildMenuLabel(Tr(L"局部画中画置顶 (Live PiP)", L"Live Region PiP"), HotkeyAction::kLivePip, hotkey_entries_);
+    const std::wstring lbl_gif = BuildMenuLabel(Tr(L"极速框选录 GIF", L"Instant Region GIF"), HotkeyAction::kInstantGif, hotkey_entries_);
 
     if (gif_recording_) {
-        ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kStopGifRecording), L"\u25A0 \u505C\u6B62 GIF \u5F55\u5236\u5E76\u5B58\u5165\u526A\u8D34\u677F");
+        ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kStopGifRecording),
+                      Tr(L"\u25A0 \u505C\u6B62 GIF \u5F55\u5236\u5E76\u5B58\u5165\u526A\u8D34\u677F", L"\u25A0 Stop GIF & Copy to Clipboard"));
         ::AppendMenuW(menu.Get(), MF_SEPARATOR, 0, nullptr);
     }
     ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kRegionSelect), lbl_select.c_str());
@@ -276,37 +292,40 @@ void TrayController::ShowContextMenu() noexcept {
             menu.Get(),
             MF_STRING,
             static_cast<UINT_PTR>(TrayCommand::kRestoreLatestCapture),
-            L"\u6062\u590D\u6700\u8FD1\u4E00\u6B21\u622A\u56FE\u4E3A\u8D34\u7EB8");
+            Tr(L"\u6062\u590D\u6700\u8FD1\u4E00\u6B21\u622A\u56FE\u4E3A\u8D34\u7EB8", L"Restore Latest Capture as Sticky"));
         wchar_t rec_lbl[64]{};
-        std::swprintf(rec_lbl, 64, L"\u6700\u8FD1\u622A\u56FE\u5386\u53F2 (%u)...", static_cast<unsigned>(recent_capture_count_));
+        std::swprintf(rec_lbl, 64, Tr(L"\u6700\u8FD1\u622A\u56FE\u5386\u53F2 (%u)...", L"Recent Captures (%u)..."), static_cast<unsigned>(recent_capture_count_));
         ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kOpenRecentCaptures), rec_lbl);
     }
 
     if (active_pip_count_ > 0 || active_sticky_count_ > 0) {
         ::AppendMenuW(menu.Get(), MF_SEPARATOR, 0, nullptr);
         const std::wstring lbl_hide = BuildMenuLabel(
-            pinned_hidden_ ? L"\u6062\u590D\u663E\u793A\u5168\u90E8\u7F6E\u9876\u7A97" : L"\u4E34\u65F6\u9690\u85CF\u5168\u90E8\u7F6E\u9876\u7A97",
+            pinned_hidden_
+                ? Tr(L"\u6062\u590D\u663E\u793A\u5168\u90E8\u7F6E\u9876\u7A97", L"Restore All Pinned Windows")
+                : Tr(L"\u4E34\u65F6\u9690\u85CF\u5168\u90E8\u7F6E\u9876\u7A97", L"Hide All Pinned Windows"),
             HotkeyAction::kToggleHideAll,
             hotkey_entries_);
         ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kToggleHideAllPinned), lbl_hide.c_str());
     }
     if (active_pip_count_ > 0) {
         wchar_t close_all_lbl[64]{};
-        std::swprintf(close_all_lbl, 64, L"关闭所有画中画置顶 (%u)", static_cast<unsigned>(active_pip_count_));
+        std::swprintf(close_all_lbl, 64, Tr(L"关闭所有画中画置顶 (%u)", L"Close All Live PiPs (%u)"), static_cast<unsigned>(active_pip_count_));
         ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kCloseAllPips), close_all_lbl);
     }
     if (active_sticky_count_ > 0) {
         wchar_t close_st_lbl[64]{};
-        std::swprintf(close_st_lbl, 64, L"\u5173\u95ED\u6240\u6709\u6D3B\u8D34\u7EB8 (%u)", static_cast<unsigned>(active_sticky_count_));
+        std::swprintf(close_st_lbl, 64, Tr(L"\u5173\u95ED\u6240\u6709\u6D3B\u8D34\u7EB8 (%u)", L"Close All Stickies (%u)"), static_cast<unsigned>(active_sticky_count_));
         ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kCloseAllStickies), close_st_lbl);
     }
 
     ::AppendMenuW(menu.Get(), MF_SEPARATOR, 0, nullptr);
-    ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kOpenSettings), L"\u8BBE\u7F6E\u4E2D\u5FC3...");
-    ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kReloadConfig), L"重新加载配置文件");
-    ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kOpenConfigFolder), L"打开配置与日志目录");
+    ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kOpenSettings), Tr(L"\u8BBE\u7F6E\u4E2D\u5FC3...", L"Settings..."));
+    ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kToggleLanguage), Tr(L"\u8BED\u8A00 / Language: English", L"Language / \u8BED\u8A00: \u7B80\u4F53\u4E2D\u6587"));
+    ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kReloadConfig), Tr(L"重新加载配置文件", L"Reload Config"));
+    ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kOpenConfigFolder), Tr(L"打开配置与日志目录", L"Open Config & Logs Folder"));
     ::AppendMenuW(menu.Get(), MF_SEPARATOR, 0, nullptr);
-    ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kExitApp), L"退出 LivePin");
+    ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kExitApp), Tr(L"退出 LivePin", L"Exit LivePin"));
 
     ::SetMenuDefaultItem(menu.Get(), static_cast<UINT>(TrayCommand::kRegionSelect), FALSE);
 

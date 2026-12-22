@@ -8,6 +8,7 @@
 #include <cstring>
 #include <vector>
 
+#include "livepin/core/i18n.h"
 #include "livepin/core/utf8.h"
 #include "livepin/sticky/sticky_clipboard.h"
 
@@ -498,16 +499,17 @@ void LiveStickyWindow::CopyAnnotatedImageToClipboard() noexcept {
     std::vector<uint8_t> baked;
     if (!BakeAnnotatedImageBgra(&baked)) {
         ShowBannerStatus(
-            L"\u56FE\u50CF\u5408\u6210\u5931\u8D25\uFF0C\u5DF2\u53D6\u6D88\u590D\u5236\u4EE5\u9632\u539F\u56FE\u6CC4\u9732",
+            Tr(L"\u56FE\u50CF\u5408\u6210\u5931\u8D25\uFF0C\u5DF2\u53D6\u6D88\u590D\u5236\u4EE5\u9632\u539F\u56FE\u6CC4\u9732",
+               L"Compositing failed; copy cancelled to protect redactions"),
             3200);
         return;
     }
     if (WriteStickyImageToClipboard(hwnd_.Get(), baked.data(), img_w_, img_h_, img_w_ * 4).ok()) {
         ShowBannerStatus(annotations_.Empty()
-            ? L"\u2713 \u5DF2\u590D\u5236\u622A\u56FE\u5230\u526A\u8D34\u677F"
-            : L"\u2713 \u5DF2\u590D\u5236\u5E26\u6807\u6CE8\u622A\u56FE\u5230\u526A\u8D34\u677F");
+            ? Tr(L"\u2713 \u5DF2\u590D\u5236\u622A\u56FE\u5230\u526A\u8D34\u677F", L"\u2713 Screenshot copied to clipboard")
+            : Tr(L"\u2713 \u5DF2\u590D\u5236\u5E26\u6807\u6CE8\u622A\u56FE\u5230\u526A\u8D34\u677F", L"\u2713 Annotated image copied"));
     } else {
-        ShowBannerStatus(L"\u5199\u5165\u526A\u8D34\u677F\u5931\u8D25", 2600);
+        ShowBannerStatus(Tr(L"\u5199\u5165\u526A\u8D34\u677F\u5931\u8D25", L"Failed to write clipboard"), 2600);
     }
 }
 
@@ -515,7 +517,8 @@ void LiveStickyWindow::SaveAnnotatedImageToPngFile() noexcept {
     std::vector<uint8_t> baked;
     if (!BakeAnnotatedImageBgra(&baked)) {
         ShowBannerStatus(
-            L"\u56FE\u50CF\u5408\u6210\u5931\u8D25\uFF0C\u5DF2\u53D6\u6D88\u4FDD\u5B58\u4EE5\u9632\u539F\u56FE\u6CC4\u9732",
+            Tr(L"\u56FE\u50CF\u5408\u6210\u5931\u8D25\uFF0C\u5DF2\u53D6\u6D88\u4FDD\u5B58\u4EE5\u9632\u539F\u56FE\u6CC4\u9732",
+               L"Compositing failed; save cancelled to protect redactions"),
             3200);
         return;
     }
@@ -541,7 +544,8 @@ void LiveStickyWindow::SaveAnnotatedImageToPngFile() noexcept {
     OPENFILENAMEW ofn{};
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = hwnd_.Get();
-    ofn.lpstrFilter = L"PNG \u56FE\u7247 (*.png)\0*.png\0\u6240\u6709\u6587\u4EF6 (*.*)\0*.*\0";
+    ofn.lpstrFilter = Tr(L"PNG \u56FE\u7247 (*.png)\0*.png\0\u6240\u6709\u6587\u4EF6 (*.*)\0*.*\0",
+                         L"PNG Image (*.png)\0*.png\0All Files (*.*)\0*.*\0");
     ofn.lpstrFile = file_buf;
     ofn.nMaxFile = MAX_PATH;
     ofn.lpstrDefExt = L"png";
@@ -550,7 +554,7 @@ void LiveStickyWindow::SaveAnnotatedImageToPngFile() noexcept {
         const Status save_st = SaveBgraImageToPngFile(file_buf, baked.data(), save_w, save_h, save_w * 4);
         if (alive && *alive) {
             if (save_st.ok()) {
-                ShowBannerStatus(L"\u2713 \u5DF2\u4FDD\u5B58 PNG \u56FE\u7247");
+                ShowBannerStatus(Tr(L"\u2713 \u5DF2\u4FDD\u5B58 PNG \u56FE\u7247", L"\u2713 Saved PNG image"));
             } else {
                 ShowBannerStatus(Utf8ToWideLossy(save_st.message), 2800);
             }

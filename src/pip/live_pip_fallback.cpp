@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "livepin/core/i18n.h"
 #include "livepin/platform/win32_dpi.h"
 
 #ifndef WDA_EXCLUDEFROMCAPTURE
@@ -549,8 +550,8 @@ void LivePipWindow::PaintContentToDc(HDC target_dc, int cw, int ch) noexcept {
             ::SetTextColor(target_dc, RGB(241, 245, 249));
 
             const wchar_t* msg = (source_state_ == PipSourceState::kSourceMinimized)
-                ? L"源窗口已最小化\n（双击此处立即恢复）"
-                : L"源窗口已关闭\n（按 Esc 关闭）";
+                ? Tr(L"源窗口已最小化\n（双击此处立即恢复）", L"Source window minimized\n(Double-click to restore)")
+                : Tr(L"源窗口已关闭\n（按 Esc 关闭）", L"Source window closed\n(Press Esc to close)");
             RECT text_rc = inner_rc;
             const int text_h = ::DrawTextW(target_dc, msg, -1, &text_rc, DT_CENTER | DT_WORDBREAK | DT_CALCRECT);
             RECT centered = inner_rc;

@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cwchar>
 
+#include "livepin/core/i18n.h"
 #include "livepin/core/utf8.h"
 #include "livepin/platform/logger.h"
 
@@ -28,17 +29,17 @@ D2D1_COLOR_F MakeByteColor(uint8_t r, uint8_t g, uint8_t b, float a = 1.0f) noex
 const wchar_t* ToolbarButtonLabel(SelectorAction action) noexcept {
     switch (action) {
         case SelectorAction::kConfirmLivePip:
-            return L"\u753B\u4E2D\u753B";
+            return Tr(L"\u753B\u4E2D\u753B", L"PiP");
         case SelectorAction::kConfirmInstantGif:
-            return L"\u5F55 GIF";
+            return Tr(L"\u5F55 GIF", L"GIF");
         case SelectorAction::kConfirmLiveSticky:
-            return L"\u7F6E\u9876";
+            return Tr(L"\u7F6E\u9876", L"Pin");
         case SelectorAction::kConfirmSaveImage:
-            return L"\u4FDD\u5B58";
+            return Tr(L"\u4FDD\u5B58", L"Save");
         case SelectorAction::kConfirmCopyImage:
-            return L"\u590D\u5236";
+            return Tr(L"\u590D\u5236", L"Copy");
         case SelectorAction::kCancel:
-            return L"\u53D6\u6D88";
+            return Tr(L"\u53D6\u6D88", L"Cancel");
         default:
             return L"";
     }

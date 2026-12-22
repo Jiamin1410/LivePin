@@ -8,6 +8,7 @@
 #include <cwchar>
 #include <string>
 
+#include "livepin/core/i18n.h"
 #include "livepin/core/utf8.h"
 #include "livepin/platform/win32_dpi.h"
 
@@ -131,7 +132,9 @@ Status RecentCapturesWindow::Show(
         CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Microsoft YaHei UI"));
 
     HWND hwnd = ::CreateWindowExW(
-        ex_style, kRecentWndClass, L"LivePin \u6700\u8FD1\u622A\u56FE\uFF08\u4EC5\u5185\u5B58\uFF09", style,
+        ex_style, kRecentWndClass,
+        Tr(L"LivePin \u6700\u8FD1\u622A\u56FE\uFF08\u4EC5\u5185\u5B58\uFF09", L"LivePin Recent Captures (RAM Only)"),
+        style,
         win_x, win_y, win_w, win_h, owner_hwnd, nullptr, hinstance_, this);
     if (hwnd == nullptr) {
         ReleaseThemeResources();
@@ -148,6 +151,9 @@ Status RecentCapturesWindow::Show(
 
 void RecentCapturesWindow::Refresh() noexcept {
     if (!IsOpen()) return;
+    ::SetWindowTextW(
+        hwnd_.Get(),
+        Tr(L"LivePin \u6700\u8FD1\u622A\u56FE\uFF08\u4EC5\u5185\u5B58\uFF09", L"LivePin Recent Captures (RAM Only)"));
     if (preview_capture_id_ != 0 && (store_ == nullptr || store_->FindById(preview_capture_id_) == nullptr)) {
         preview_capture_id_ = 0;
     }
@@ -192,7 +198,7 @@ void RecentCapturesWindow::RebuildHitButtons() noexcept {
         buttons_.push_back(HitButton{
             0, RecentCaptureAction::kClosePreview,
             RECT{cw - S(104), S(12), cw - S(16), S(38)},
-            false, L"\u8FD4\u56DE\u5217\u8868"});
+            false, Tr(L"\u8FD4\u56DE\u5217\u8868", L"Back")});
 
         const int btn_w = S(76);
         const int btn_h = S(30);
@@ -203,15 +209,15 @@ void RecentCapturesWindow::RebuildHitButtons() noexcept {
         buttons_.push_back(HitButton{
             preview_capture_id_, RecentCaptureAction::kCopy,
             RECT{start_x, by, start_x + btn_w, by + btn_h},
-            true, L"\u590D\u5236"});
+            true, Tr(L"\u590D\u5236", L"Copy")});
         buttons_.push_back(HitButton{
             preview_capture_id_, RecentCaptureAction::kPinSticky,
             RECT{start_x + btn_w + gap, by, start_x + btn_w * 2 + gap, by + btn_h},
-            false, L"\u7F6E\u9876"});
+            false, Tr(L"\u7F6E\u9876", L"Pin")});
         buttons_.push_back(HitButton{
             preview_capture_id_, RecentCaptureAction::kSavePng,
             RECT{start_x + (btn_w + gap) * 2, by, start_x + btn_w * 3 + gap * 2, by + btn_h},
-            false, L"\u4FDD\u5B58 PNG"});
+            false, Tr(L"\u4FDD\u5B58 PNG", L"Save PNG")});
         return;
     }
 
@@ -222,7 +228,7 @@ void RecentCapturesWindow::RebuildHitButtons() noexcept {
         clr.action = RecentCaptureAction::kClearAll;
         clr.rect = RECT{cw - S(94), S(16), cw - S(16), S(44)};
         clr.primary = false;
-        clr.label = L"\u6E05\u7A7A\u5168\u90E8";
+        clr.label = Tr(L"\u6E05\u7A7A\u5168\u90E8", L"Clear All");
         buttons_.push_back(clr);
     }
 
@@ -251,9 +257,9 @@ void RecentCapturesWindow::RebuildHitButtons() noexcept {
             const int bx_pin = bx_save - btn_gap - btn_w;
             const int bx_copy = bx_pin - btn_gap - btn_w;
 
-            buttons_.push_back(HitButton{item.id, RecentCaptureAction::kCopy, RECT{bx_copy, by, bx_copy + btn_w, by + btn_h}, true, L"\u590D\u5236"});
-            buttons_.push_back(HitButton{item.id, RecentCaptureAction::kPinSticky, RECT{bx_pin, by, bx_pin + btn_w, by + btn_h}, false, L"\u7F6E\u9876"});
-            buttons_.push_back(HitButton{item.id, RecentCaptureAction::kSavePng, RECT{bx_save, by, bx_save + btn_w, by + btn_h}, false, L"\u4FDD\u5B58"});
+            buttons_.push_back(HitButton{item.id, RecentCaptureAction::kCopy, RECT{bx_copy, by, bx_copy + btn_w, by + btn_h}, true, Tr(L"\u590D\u5236", L"Copy")});
+            buttons_.push_back(HitButton{item.id, RecentCaptureAction::kPinSticky, RECT{bx_pin, by, bx_pin + btn_w, by + btn_h}, false, Tr(L"\u7F6E\u9876", L"Pin")});
+            buttons_.push_back(HitButton{item.id, RecentCaptureAction::kSavePng, RECT{bx_save, by, bx_save + btn_w, by + btn_h}, false, Tr(L"\u4FDD\u5B58", L"Save")});
         }
         y += card_h + gap;
     }
@@ -347,7 +353,8 @@ void RecentCapturesWindow::Paint(HDC hdc) noexcept {
         RECT empty_rc{S(24), header_px + S(120), cw - S(24), ch - S(40)};
         ::DrawTextW(
             g,
-            L"\u6682\u65E0\u6700\u8FD1\u622A\u56FE\n\n\u6846\u9009\u590D\u5236\u3001\u4FDD\u5B58\u3001\u7F6E\u9876\u8D34\u7EB8\u6216\u753B\u4E2D\u753B\u53D6\u5E27\u540E\uFF0C\u5C06\u81EA\u52A8\u4FDD\u5B58\u5728\u5185\u5B58\u4E2D\u4F9B\u968F\u65F6\u6062\u590D\u3002",
+            Tr(L"\u6682\u65E0\u6700\u8FD1\u622A\u56FE\n\n\u6846\u9009\u590D\u5236\u3001\u4FDD\u5B58\u3001\u7F6E\u9876\u8D34\u7EB8\u6216\u753B\u4E2D\u753B\u53D6\u5E27\u540E\uFF0C\u5C06\u81EA\u52A8\u4FDD\u5B58\u5728\u5185\u5B58\u4E2D\u4F9B\u968F\u65F6\u6062\u590D\u3002",
+               L"No recent captures yet.\n\nRegion copies, saves, sticky captures, and PiP snapshots are stored strictly in RAM for quick recovery."),
             -1, &empty_rc, DT_CENTER | DT_WORDBREAK);
         ::SelectObject(g, of);
     } else {
@@ -465,14 +472,17 @@ void RecentCapturesWindow::Paint(HDC hdc) noexcept {
     HGDIOBJ of = ::SelectObject(g, title_font_.Get());
     ::SetTextColor(g, kColInk);
     RECT title_rc{S(18), S(10), cw - S(110), S(34)};
-    ::DrawTextW(g, L"\u6700\u8FD1\u622A\u56FE", -1, &title_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    ::DrawTextW(g, Tr(L"\u6700\u8FD1\u622A\u56FE", L"Recent Captures"), -1, &title_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
     ::SelectObject(g, small_font_.Get());
     ::SetTextColor(g, kColMuted);
     wchar_t sub[96]{};
     const size_t cnt = (store_ != nullptr) ? store_->Count() : 0u;
     const double mb = (store_ != nullptr) ? (static_cast<double>(store_->TotalBytes()) / (1024.0 * 1024.0)) : 0.0;
-    std::swprintf(sub, 96, L"\u4EC5\u5185\u5B58\u4FDD\u5B58\uFF0C\u9000\u51FA\u5373\u6E05\u7A7A  \u00B7  %u / 10 \u5F20 (%.1f MB)", static_cast<unsigned>(cnt), mb);
+    std::swprintf(sub, 96,
+                  Tr(L"\u4EC5\u5185\u5B58\u4FDD\u5B58\uFF0C\u9000\u51FA\u5373\u6E05\u7A7A  \u00B7  %u / 10 \u5F20 (%.1f MB)",
+                     L"RAM only, wiped on exit  \u00B7  %u / 10 (%.1f MB)"),
+                  static_cast<unsigned>(cnt), mb);
     RECT sub_rc{S(18), S(35), cw - S(110), S(54)};
     ::DrawTextW(g, sub, -1, &sub_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
@@ -524,7 +534,9 @@ void RecentCapturesWindow::PaintPreviewOverlay(HDC g, int cw, int ch) noexcept {
     wchar_t info[128]{};
     const std::wstring meta = Utf8ToWideLossy(item->timestamp_utf8 + " \xC2\xB7 " + item->source_tag_utf8);
     std::swprintf(
-        info, 128, L"%d \u00D7 %d px   %ls   \uFF08\u2190/\u2192 \u5207\u6362\uFF0C\u70B9\u51FB\u7A7A\u767D\u6216 Esc \u8FD4\u56DE\uFF09",
+        info, 128,
+        Tr(L"%d \u00D7 %d px   %ls   \uFF08\u2190/\u2192 \u5207\u6362\uFF0C\u70B9\u51FB\u7A7A\u767D\u6216 Esc \u8FD4\u56DE\uFF09",
+           L"%d \u00D7 %d px   %ls   (\u2190/\u2192 browse, click or Esc to return)"),
         static_cast<int>(item->width), static_cast<int>(item->height), meta.c_str());
     RECT info_rc{S(16), 0, cw - S(116), top_h};
     ::DrawTextW(g, info, -1, &info_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);

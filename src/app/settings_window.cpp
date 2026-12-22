@@ -9,6 +9,7 @@
 #include <cwchar>
 #include <string>
 
+#include "livepin/core/i18n.h"
 #include "livepin/core/utf8.h"
 #include "livepin/platform/win32_dpi.h"
 #include "livepin/version.h"
@@ -48,6 +49,7 @@ enum CtrlId : int {
     kEditPipOpacity = 5031,
     kEditPipSnap = 5032,
     kComboLogLevel = 5033,
+    kComboLanguage = 5035,
 
     kBtnResetDefaults = 5040,
     kBtnSaveApply = 5041,
@@ -292,7 +294,7 @@ Status SettingsWindow::Show(
 
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
     const DWORD ex_style = WS_EX_DLGMODALFRAME;
-    RECT rc{0, 0, S(548), S(472)};
+    RECT rc{0, 0, S(548), S(502)};
     ::AdjustWindowRectEx(&rc, style, FALSE, ex_style);
     const int win_w = rc.right - rc.left;
     const int win_h = rc.bottom - rc.top;
@@ -315,7 +317,9 @@ Status SettingsWindow::Show(
     card_brush_.Reset(::CreateSolidBrush(kColCard));
 
     HWND hwnd = ::CreateWindowExW(
-        ex_style, kSettingsWndClass, L"LivePin \u8BBE\u7F6E\u4E2D\u5FC3 (v" LIVEPIN_VERSION_WSTRING L")", style,
+        ex_style, kSettingsWndClass,
+        Tr(L"LivePin \u8BBE\u7F6E\u4E2D\u5FC3 (v" LIVEPIN_VERSION_WSTRING L")", L"LivePin Settings (v" LIVEPIN_VERSION_WSTRING L")"),
+        style,
         win_x, win_y, win_w, win_h, owner_hwnd, nullptr, hinstance_, this);
     if (hwnd == nullptr) {
         ReleaseThemeResources();
@@ -388,14 +392,14 @@ void SettingsWindow::PaintHotkeyBox(const HotkeySlot& slot, HDC hdc) noexcept {
 
     if (slot.recording) {
         if (slot.need_modifier_hint) {
-            label = L"\u8BF7\u642D\u914D Ctrl / Alt / Shift";
+            label = Tr(L"\u8BF7\u642D\u914D Ctrl / Alt / Shift", L"Use Ctrl / Alt / Shift");
             txt_col = kColWarn;
         } else if (slot.preview_mods != kHotkeyModNone) {
             label = Utf8ToWideLossy(FormatHotkeyRecordingPreview(slot.preview_mods));
             txt_col = kColAccentDark;
             font = bold_font_.Get();
         } else {
-            label = L"\u8BF7\u6309\u4E0B\u5FEB\u6377\u952E...";
+            label = Tr(L"\u8BF7\u6309\u4E0B\u5FEB\u6377\u952E...", L"Press shortcut...");
             txt_col = kColAccent;
         }
     } else if (slot.binding.IsValid()) {
@@ -403,7 +407,7 @@ void SettingsWindow::PaintHotkeyBox(const HotkeySlot& slot, HDC hdc) noexcept {
         txt_col = kColInk;
         font = bold_font_.Get();
     } else {
-        label = L"\u672A\u8BBE\u7F6E";
+        label = Tr(L"\u672A\u8BBE\u7F6E", L"Not Set");
         txt_col = kColMuted;
     }
 
@@ -542,45 +546,52 @@ void SettingsWindow::BuildControls() noexcept {
     };
 
     // Card 1: Global Hotkeys (card y = 70..202) — press-to-record boxes
-    add_label(L"\u667A\u80FD\u6846\u9009:", 32, 102, 76);
+    add_label(Tr(L"\u667A\u80FD\u6846\u9009:", L"Selector:"), 32, 102, 76);
     CreateHotkeyBox(0, 112, 100, 140, 26, kEditHkSelect);
-    add_label(L"\u622A\u56FE:", 284, 102, 76);
+    add_label(Tr(L"\u622A\u56FE:", L"Screenshot:"), 284, 102, 76);
     CreateHotkeyBox(1, 364, 100, 148, 26, kEditHkSticky);
-    add_label(L"\u5C40\u90E8\u753B\u4E2D\u753B:", 32, 134, 76);
+    add_label(Tr(L"\u5C40\u90E8\u753B\u4E2D\u753B:", L"Live PiP:"), 32, 134, 76);
     CreateHotkeyBox(2, 112, 132, 140, 26, kEditHkPip);
-    add_label(L"\u6781\u901F\u5F55 GIF:", 284, 134, 76);
+    add_label(Tr(L"\u6781\u901F\u5F55 GIF:", L"Record GIF:"), 284, 134, 76);
     CreateHotkeyBox(3, 364, 132, 148, 26, kEditHkGif);
-    add_label(L"\u9690\u85CF\u7F6E\u9876\u7A97:", 32, 166, 76);
+    add_label(Tr(L"\u9690\u85CF\u7F6E\u9876\u7A97:", L"Hide Pinned:"), 32, 166, 76);
     CreateHotkeyBox(4, 112, 164, 140, 26, kEditHkToggleHide);
 
     // Card 2: Instant GIF (card y = 214..284)
-    add_label(L"\u5E27\u7387 (FPS):", 32, 246, 72);
+    add_label(Tr(L"\u5E27\u7387 (FPS):", L"FPS:"), 32, 246, 72);
     HWND cb_fps = CreateCtrl(0, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 108, 244, 64, 140, kComboGifFps);
     for (const wchar_t* v : {L"10", L"12", L"15", L"20", L"24"}) {
         ::SendMessageW(cb_fps, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(v));
     }
-    add_label(L"\u4F53\u79EF\u4E0A\u9650 (MB):", 184, 246, 92);
+    add_label(Tr(L"\u4F53\u79EF\u4E0A\u9650 (MB):", L"Max Size (MB):"), 184, 246, 92);
     CreateCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_NUMBER, 280, 245, 48, 24, kEditGifMaxMb);
-    CreateCtrl(0, L"BUTTON", L"\u5F55\u5236\u5149\u6807", WS_TABSTOP | BS_AUTOCHECKBOX, 344, 246, 80, 22, kChkGifCursor);
-    CreateCtrl(0, L"BUTTON", L"\u70B9\u51FB\u6CE2\u7EB9", WS_TABSTOP | BS_AUTOCHECKBOX, 430, 246, 82, 22, kChkGifRipple);
+    CreateCtrl(0, L"BUTTON", Tr(L"\u5F55\u5236\u5149\u6807", L"Cursor"), WS_TABSTOP | BS_AUTOCHECKBOX, 344, 246, 80, 22, kChkGifCursor);
+    CreateCtrl(0, L"BUTTON", Tr(L"\u70B9\u51FB\u6CE2\u7EB9", L"Click Ripple"), WS_TABSTOP | BS_AUTOCHECKBOX, 430, 246, 92, 22, kChkGifRipple);
 
-    // Card 3: General & PiP (card y = 296..416)
-    CreateCtrl(0, L"BUTTON", L"\u968F Windows \u5F00\u673A\u81EA\u52A8\u542F\u52A8", WS_TABSTOP | BS_AUTOCHECKBOX, 32, 326, 198, 22, kChkAutostart);
-    add_label(L"\u65E5\u5FD7\u7EA7\u522B:", 284, 326, 68);
-    HWND cb_log = CreateCtrl(0, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 356, 324, 156, 140, kComboLogLevel);
+    // Card 3: General & PiP (card y = 296..446)
+    CreateCtrl(0, L"BUTTON", Tr(L"\u968F Windows \u5F00\u673A\u81EA\u52A8\u542F\u52A8", L"Launch at Windows startup"), WS_TABSTOP | BS_AUTOCHECKBOX, 32, 326, 212, 22, kChkAutostart);
+    add_label(Tr(L"\u65E5\u5FD7\u7EA7\u522B:", L"Log Level:"), 284, 326, 72);
+    HWND cb_log = CreateCtrl(0, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 360, 324, 152, 140, kComboLogLevel);
     for (const wchar_t* lv : {L"debug", L"info", L"warn", L"error"}) {
         ::SendMessageW(cb_log, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(lv));
     }
-    add_label(L"\u753B\u4E2D\u753B\u9ED8\u8BA4\u900F\u660E\u5EA6 (%):", 32, 354, 152);
+    add_label(Tr(L"\u753B\u4E2D\u753B\u9ED8\u8BA4\u900F\u660E\u5EA6 (%):", L"PiP Opacity (%):"), 32, 354, 152);
     CreateCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_NUMBER, 188, 353, 56, 24, kEditPipOpacity);
-    add_label(L"\u8FB9\u7F18\u5438\u9644\u9608\u503C (px):", 284, 354, 124);
+    add_label(Tr(L"\u8FB9\u7F18\u5438\u9644\u9608\u503C (px):", L"Edge Snap (px):"), 284, 354, 124);
     CreateCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_NUMBER, 412, 353, 56, 24, kEditPipSnap);
-    CreateCtrl(0, L"BUTTON", L"\u8BB0\u5F55\u6700\u8FD1\u622A\u56FE\uFF08\u4EC5\u5185\u5B58\uFF0C\u6700\u591A 10 \u5F20 / 32 MB\uFF0C\u9000\u51FA\u5373\u6E05\u7A7A\uFF09", WS_TABSTOP | BS_AUTOCHECKBOX, 32, 384, 460, 22, kChkRecentCaptures);
+    CreateCtrl(0, L"BUTTON",
+               Tr(L"\u8BB0\u5F55\u6700\u8FD1\u622A\u56FE\uFF08\u4EC5\u5185\u5B58\uFF0C\u6700\u591A 10 \u5F20 / 32 MB\uFF0C\u9000\u51FA\u5373\u6E05\u7A7A\uFF09",
+                  L"Keep recent captures in RAM (up to 10 / 32 MB, wiped on exit)"),
+               WS_TABSTOP | BS_AUTOCHECKBOX, 32, 384, 480, 22, kChkRecentCaptures);
+    add_label(Tr(L"\u754C\u9762\u8BED\u8A00 / Language:", L"Language / \u754C\u9762\u8BED\u8A00:"), 32, 414, 152);
+    HWND cb_lang = CreateCtrl(0, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 188, 412, 156, 120, kComboLanguage);
+    ::SendMessageW(cb_lang, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"\u7B80\u4F53\u4E2D\u6587 (zh-CN)"));
+    ::SendMessageW(cb_lang, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"English (en-US)"));
 
-    // Footer owner-drawn modern buttons (y = 428..458)
-    CreateCtrl(0, L"BUTTON", L"\u6062\u590D\u9ED8\u8BA4", WS_TABSTOP | BS_OWNERDRAW, 16, 428, 96, 30, kBtnResetDefaults);
-    CreateCtrl(0, L"BUTTON", L"\u4FDD\u5B58\u5E76\u5E94\u7528", WS_TABSTOP | BS_OWNERDRAW, 328, 428, 108, 30, kBtnSaveApply);
-    CreateCtrl(0, L"BUTTON", L"\u53D6\u6D88", WS_TABSTOP | BS_OWNERDRAW, 444, 428, 88, 30, kBtnCancel);
+    // Footer owner-drawn modern buttons (y = 458..488)
+    CreateCtrl(0, L"BUTTON", Tr(L"\u6062\u590D\u9ED8\u8BA4", L"Reset Defaults"), WS_TABSTOP | BS_OWNERDRAW, 16, 458, 108, 30, kBtnResetDefaults);
+    CreateCtrl(0, L"BUTTON", Tr(L"\u4FDD\u5B58\u5E76\u5E94\u7528", L"Save & Apply"), WS_TABSTOP | BS_OWNERDRAW, 328, 458, 108, 30, kBtnSaveApply);
+    CreateCtrl(0, L"BUTTON", Tr(L"\u53D6\u6D88", L"Cancel"), WS_TABSTOP | BS_OWNERDRAW, 444, 458, 88, 30, kBtnCancel);
 }
 
 void SettingsWindow::PaintChrome(HDC hdc) noexcept {
@@ -606,12 +617,12 @@ void SettingsWindow::PaintChrome(HDC hdc) noexcept {
     HGDIOBJ old_font = ::SelectObject(hdc, title_font_.Get());
     ::SetTextColor(hdc, kColInk);
     RECT title_rc{S(20), S(11), cl.right - S(20), S(34)};
-    ::DrawTextW(hdc, L"LivePin \u8BBE\u7F6E\u4E2D\u5FC3", -1, &title_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    ::DrawTextW(hdc, Tr(L"LivePin \u8BBE\u7F6E\u4E2D\u5FC3", L"LivePin Settings"), -1, &title_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
     ::SelectObject(hdc, ui_font_.Get());
     ::SetTextColor(hdc, kColMuted);
     RECT sub_rc{S(20), S(34), cl.right - S(20), S(52)};
-    ::DrawTextW(hdc, L"\u5FEB\u6377\u952E\u3001GIF \u5F55\u5236\u4E0E\u753B\u4E2D\u753B\u504F\u597D\u8BBE\u7F6E", -1, &sub_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    ::DrawTextW(hdc, Tr(L"\u5FEB\u6377\u952E\u3001GIF \u5F55\u5236\u4E0E\u753B\u4E2D\u753B\u504F\u597D\u8BBE\u7F6E", L"Hotkeys, GIF recording, Live PiP & language preferences"), -1, &sub_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
     // Three clean white cards with 1px slate hairline borders & restrained cobalt section titles
     auto draw_card = [&](int top_dip, int bot_dip, const wchar_t* heading) {
@@ -628,14 +639,14 @@ void SettingsWindow::PaintChrome(HDC hdc) noexcept {
         ::DrawTextW(hdc, heading, -1, &hrc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     };
 
-    draw_card(70, 202, L"\u5168\u5C40\u5FEB\u6377\u952E");
+    draw_card(70, 202, Tr(L"\u5168\u5C40\u5FEB\u6377\u952E", L"Global Hotkeys"));
     ::SelectObject(hdc, ui_font_.Get());
     ::SetTextColor(hdc, kColMuted);
-    RECT hk_hint_rc{S(116), S(78), S(516), S(96)};
-    ::DrawTextW(hdc, L"\uFF08\u70B9\u51FB\u8F93\u5165\u6846\u540E\u76F4\u63A5\u6309\u4E0B\u7EC4\u5408\u952E\uFF0CEsc \u53D6\u6D88\uFF09", -1, &hk_hint_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    RECT hk_hint_rc{S(142), S(78), S(516), S(96)};
+    ::DrawTextW(hdc, Tr(L"\uFF08\u70B9\u51FB\u8F93\u5165\u6846\u540E\u76F4\u63A5\u6309\u4E0B\u7EC4\u5408\u952E\uFF0CEsc \u53D6\u6D88\uFF09", L"(Click a box & press keys, Esc to cancel)"), -1, &hk_hint_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-    draw_card(214, 284, L"\u6781\u901F\u5F55 GIF");
-    draw_card(296, 416, L"\u901A\u7528\u4E0E\u753B\u4E2D\u753B");
+    draw_card(214, 284, Tr(L"\u6781\u901F\u5F55 GIF", L"Instant GIF"));
+    draw_card(296, 446, Tr(L"\u901A\u7528\u4E0E\u753B\u4E2D\u753B", L"General & Live PiP"));
 
     ::SelectObject(hdc, old_font);
     ::SelectObject(hdc, old_pen);
@@ -703,6 +714,10 @@ void SettingsWindow::PopulateFromConfig(const AppConfig& cfg) noexcept {
     SetEditInt(d, kEditPipOpacity, cfg.pip.default_opacity_percent);
     SetEditInt(d, kEditPipSnap, cfg.pip.snap_threshold_px);
     SelectComboText(d, kComboLogLevel, Utf8ToWideLossy(cfg.log_level).c_str());
+    if (HWND cb_lang = ::GetDlgItem(d, kComboLanguage); cb_lang != nullptr) {
+        const WPARAM lang_idx = (ParseUiLanguage(cfg.ui_language) == UiLanguage::kEnUs) ? 1u : 0u;
+        ::SendMessageW(cb_lang, CB_SETCURSEL, lang_idx, 0);
+    }
 }
 
 bool SettingsWindow::CollectAndValidate(AppConfig* out_cfg, std::wstring* err_msg) const {
@@ -714,7 +729,9 @@ bool SettingsWindow::CollectAndValidate(AppConfig* out_cfg, std::wstring* err_ms
         const HotkeySlot* slot = FindHotkeySlotById(id);
         if (slot == nullptr || !slot->binding.IsValid()) {
             if (err_msg != nullptr) {
-                *err_msg = std::wstring(label) + L" \u5C1A\u672A\u8BBE\u7F6E\u6709\u6548\u5FEB\u6377\u952E\uFF0C\u8BF7\u70B9\u51FB\u8F93\u5165\u6846\u5E76\u6309\u4E0B\u7EC4\u5408\u952E\u3002";
+                *err_msg = std::wstring(label) +
+                    Tr(L" \u5C1A\u672A\u8BBE\u7F6E\u6709\u6548\u5FEB\u6377\u952E\uFF0C\u8BF7\u70B9\u51FB\u8F93\u5165\u6846\u5E76\u6309\u4E0B\u7EC4\u5408\u952E\u3002",
+                       L" does not have a valid hotkey. Click the box and press a key combination.");
             }
             return false;
         }
@@ -722,11 +739,11 @@ bool SettingsWindow::CollectAndValidate(AppConfig* out_cfg, std::wstring* err_ms
         return true;
     };
 
-    if (!read_hk(kEditHkSelect, L"\u667A\u80FD\u6846\u9009", &cfg.hotkeys.region_select) ||
-        !read_hk(kEditHkSticky, L"\u622A\u56FE", &cfg.hotkeys.live_sticky) ||
-        !read_hk(kEditHkPip, L"\u5C40\u90E8\u753B\u4E2D\u753B", &cfg.hotkeys.live_pip) ||
-        !read_hk(kEditHkGif, L"\u6781\u901F\u5F55 GIF", &cfg.hotkeys.instant_gif) ||
-        !read_hk(kEditHkToggleHide, L"\u9690\u85CF\u7F6E\u9876\u7A97", &cfg.hotkeys.toggle_hide_all)) {
+    if (!read_hk(kEditHkSelect, Tr(L"\u667A\u80FD\u6846\u9009", L"Region Selector"), &cfg.hotkeys.region_select) ||
+        !read_hk(kEditHkSticky, Tr(L"\u622A\u56FE", L"Screenshot"), &cfg.hotkeys.live_sticky) ||
+        !read_hk(kEditHkPip, Tr(L"\u5C40\u90E8\u753B\u4E2D\u753B", L"Live PiP"), &cfg.hotkeys.live_pip) ||
+        !read_hk(kEditHkGif, Tr(L"\u6781\u901F\u5F55 GIF", L"Record GIF"), &cfg.hotkeys.instant_gif) ||
+        !read_hk(kEditHkToggleHide, Tr(L"\u9690\u85CF\u7F6E\u9876\u7A97", L"Hide Pinned"), &cfg.hotkeys.toggle_hide_all)) {
         return false;
     }
 
@@ -738,19 +755,20 @@ bool SettingsWindow::CollectAndValidate(AppConfig* out_cfg, std::wstring* err_ms
         cfg.hotkeys.toggle_hide_all
     };
     const wchar_t* all_names[5] = {
-        L"\u667A\u80FD\u6846\u9009",
-        L"\u622A\u56FE",
-        L"\u5C40\u90E8\u753B\u4E2D\u753B",
-        L"\u6781\u901F\u5F55 GIF",
-        L"\u9690\u85CF\u7F6E\u9876\u7A97"
+        Tr(L"\u667A\u80FD\u6846\u9009", L"Region Selector"),
+        Tr(L"\u622A\u56FE", L"Screenshot"),
+        Tr(L"\u5C40\u90E8\u753B\u4E2D\u753B", L"Live PiP"),
+        Tr(L"\u6781\u901F\u5F55 GIF", L"Record GIF"),
+        Tr(L"\u9690\u85CF\u7F6E\u9876\u7A97", L"Hide Pinned")
     };
     for (size_t i = 0; i < 5; ++i) {
         for (size_t j = i + 1; j < 5; ++j) {
             if (all_hk[i] == all_hk[j]) {
                 if (err_msg != nullptr) {
-                    *err_msg = std::wstring(all_names[i]) + L" \u4E0E " + all_names[j] +
-                               L" \u4F7F\u7528\u4E86\u76F8\u540C\u7684\u5FEB\u6377\u952E\uFF08" +
-                               Utf8ToWideLossy(FormatHotkeyChord(all_hk[i])) + L"\uFF09\uFF0C\u8BF7\u5206\u522B\u8BBE\u7F6E\u3002";
+                    *err_msg = std::wstring(all_names[i]) + Tr(L" \u4E0E ", L" and ") + all_names[j] +
+                               Tr(L" \u4F7F\u7528\u4E86\u76F8\u540C\u7684\u5FEB\u6377\u952E\uFF08", L" share the same hotkey (") +
+                               Utf8ToWideLossy(FormatHotkeyChord(all_hk[i])) +
+                               Tr(L"\uFF09\uFF0C\u8BF7\u5206\u522B\u8BBE\u7F6E\u3002", L"). Please assign distinct keys.");
                 }
                 return false;
             }
@@ -769,6 +787,10 @@ bool SettingsWindow::CollectAndValidate(AppConfig* out_cfg, std::wstring* err_ms
     cfg.pip.snap_threshold_px = std::clamp<int32_t>(ReadEditInt(d, kEditPipSnap, 12), 0, 64);
     cfg.log_level = ReadComboUtf8(d, kComboLogLevel);
     if (cfg.log_level.empty()) cfg.log_level = "info";
+    if (HWND cb_lang = ::GetDlgItem(d, kComboLanguage); cb_lang != nullptr) {
+        const LRESULT sel = ::SendMessageW(cb_lang, CB_GETCURSEL, 0, 0);
+        cfg.ui_language = (sel == 1) ? "en-US" : "zh-CN";
+    }
 
     *out_cfg = std::move(cfg);
     return true;

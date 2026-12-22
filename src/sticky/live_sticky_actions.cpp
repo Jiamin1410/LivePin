@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "livepin/core/i18n.h"
 #include "livepin/core/pip_math.h"
 #include "livepin/platform/win32_dpi.h"
 #include "livepin/sticky/sticky_clipboard.h"
@@ -26,10 +27,10 @@ PhysicalRect QueryRectPx(HWND hwnd) noexcept {
 void LiveStickyWindow::TriggerTextExtraction() noexcept {
     if (ocr_ready_) {
         if (ocr_doc_.Empty()) {
-            ShowBannerStatus(L"\u672A\u5728\u8D34\u7EB8\u4E2D\u68C0\u6D4B\u5230\u6587\u5B57");
+            ShowBannerStatus(Tr(L"\u672A\u5728\u8D34\u7EB8\u4E2D\u68C0\u6D4B\u5230\u6587\u5B57", L"No text detected"));
         } else {
             live_text_active_ = true;
-            ShowBannerStatus(L"\u5DF2\u5F00\u542F\u6587\u5B57\u5212\u9009\uFF0C\u62D6\u52A8\u9009\u4E2D\u540E Ctrl+C \u590D\u5236", 2000);
+            ShowBannerStatus(Tr(L"\u5DF2\u5F00\u542F\u6587\u5B57\u5212\u9009\uFF0C\u62D6\u52A8\u9009\u4E2D\u540E Ctrl+C \u590D\u5236", L"OCR active: drag to select text, Ctrl+C to copy"), 2000);
         }
         return;
     }
@@ -37,7 +38,7 @@ void LiveStickyWindow::TriggerTextExtraction() noexcept {
         return;
     }
     if (!ocr_manager_) {
-        ShowBannerStatus(L"OCR \u5F15\u64CE\u672A\u521D\u59CB\u5316");
+        ShowBannerStatus(Tr(L"OCR \u5F15\u64CE\u672A\u521D\u59CB\u5316", L"OCR engine not initialized"));
         return;
     }
     if (ocr_thread_.IsValid()) {
@@ -57,13 +58,13 @@ void LiveStickyWindow::TriggerTextExtraction() noexcept {
     auto* thread_arg = new std::shared_ptr<OcrJobState>(job);
     ocr_running_ = true;
     active_ocr_job_ = job;
-    ShowBannerStatus(L"\u6B63\u5728\u79BB\u7EBF\u63D0\u53D6\u6587\u5B57\u2026", 8000);
+    ShowBannerStatus(Tr(L"\u6B63\u5728\u79BB\u7EBF\u63D0\u53D6\u6587\u5B57\u2026", L"Running offline OCR..."), 8000);
     ocr_thread_.Reset(::CreateThread(nullptr, 0, &LiveStickyWindow::OcrWorkerProc, thread_arg, 0, nullptr));
     if (!ocr_thread_.IsValid()) {
         delete thread_arg;
         active_ocr_job_.reset();
         ocr_running_ = false;
-        ShowBannerStatus(L"\u542F\u52A8\u8BC6\u5B57\u7EBF\u7A0B\u5931\u8D25");
+        ShowBannerStatus(Tr(L"\u542F\u52A8\u8BC6\u5B57\u7EBF\u7A0B\u5931\u8D25", L"Failed to start OCR thread"));
     }
 }
 
@@ -97,7 +98,7 @@ void LiveStickyWindow::CopySelectedTextOrImage() noexcept {
     if (live_text_active_ && ocr_ready_ && !selection_.IsEmpty()) {
         const std::string txt = ExtractSelectedText(ocr_doc_, selection_);
         if (!txt.empty() && WriteStickyTextToClipboard(hwnd_.Get(), txt).ok()) {
-            ShowBannerStatus(L"\u2713 \u5DF2\u590D\u5236\u9009\u4E2D\u6587\u5B57");
+            ShowBannerStatus(Tr(L"\u2713 \u5DF2\u590D\u5236\u9009\u4E2D\u6587\u5B57", L"\u2713 Selected text copied"));
             return;
         }
     }

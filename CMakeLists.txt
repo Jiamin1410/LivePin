@@ -92,6 +92,7 @@ add_library(
         src/platform/utf8.cpp
         src/platform/dpi_geometry.cpp
         src/platform/json_parser.cpp
+        src/app/i18n.cpp
         src/app/json_config.cpp
         src/overlay/selector_layout.cpp
         src/overlay/selector_state.cpp
