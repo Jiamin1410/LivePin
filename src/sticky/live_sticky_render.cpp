@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cwchar>
 
+#include "livepin/core/pip_math.h"
 #include "livepin/platform/win32_dpi.h"
 
 namespace livepin {
@@ -93,37 +94,57 @@ bool LiveStickyWindow::ScreenToImageCoords(int32_t client_x, int32_t client_y, f
     return cx >= img_rc.left && cx <= img_rc.right && cy >= img_rc.top && cy <= img_rc.bottom;
 }
 
-bool LiveStickyWindow::EnsureRenderTarget() noexcept {
-    if (!hwnd_.IsValid() || d2d_shared_ == nullptr || d2d_shared_->D2dFactory() == nullptr) {
+bool LiveStickyWindow::EnsureBackbuffer(int32_t width_px, int32_t height_px) noexcept {
+    if (!hwnd_.IsValid() || d2d_shared_ == nullptr || d2d_shared_->D2dFactory() == nullptr ||
+        width_px <= 0 || height_px <= 0) {
         return false;
     }
-    RECT rc{};
-    ::GetClientRect(hwnd_.Get(), &rc);
-    const int32_t cw = std::max<int32_t>(1, rc.right - rc.left);
-    const int32_t ch = std::max<int32_t>(1, rc.bottom - rc.top);
 
     if (!rt_) {
         D2D1_RENDER_TARGET_PROPERTIES rt_props = D2D1::RenderTargetProperties(
             D2D1_RENDER_TARGET_TYPE_DEFAULT,
-            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE),
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
             96.0f, 96.0f);
-        D2D1_HWND_RENDER_TARGET_PROPERTIES hwnd_props = D2D1::HwndRenderTargetProperties(
-            hwnd_.Get(),
-            D2D1::SizeU(static_cast<UINT32>(cw), static_cast<UINT32>(ch)),
-            D2D1_PRESENT_OPTIONS_NONE);
-        if (FAILED(d2d_shared_->D2dFactory()->CreateHwndRenderTarget(
-                rt_props, hwnd_props, rt_.ReleaseAndGetAddressOf()))) {
+        if (FAILED(d2d_shared_->D2dFactory()->CreateDCRenderTarget(&rt_props, rt_.ReleaseAndGetAddressOf()))) {
             return false;
         }
-        rt_w_ = cw;
-        rt_h_ = ch;
-    } else if (cw != rt_w_ || ch != rt_h_) {
-        if (FAILED(rt_->Resize(D2D1::SizeU(static_cast<UINT32>(cw), static_cast<UINT32>(ch))))) {
-            DiscardRenderTarget();
+    }
+
+    if (!back_dc_.IsValid()) {
+        back_dc_.Reset(::CreateCompatibleDC(nullptr));
+        if (!back_dc_.IsValid()) return false;
+    }
+
+    if (!back_bmp_.IsValid() || rt_w_ != width_px || rt_h_ != height_px) {
+        if (back_old_bmp_ != nullptr) {
+            ::SelectObject(back_dc_.Get(), back_old_bmp_);
+            back_old_bmp_ = nullptr;
+        }
+        back_bmp_.Reset();
+
+        BITMAPINFO bmi{};
+        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth = width_px;
+        bmi.bmiHeader.biHeight = -height_px;
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+        void* bits = nullptr;
+        back_bmp_.Reset(::CreateDIBSection(back_dc_.Get(), &bmi, DIB_RGB_COLORS, &bits, nullptr, 0));
+        if (!back_bmp_.IsValid()) {
+            rt_w_ = 0;
+            rt_h_ = 0;
             return false;
         }
-        rt_w_ = cw;
-        rt_h_ = ch;
+        back_old_bmp_ = ::SelectObject(back_dc_.Get(), back_bmp_.Get());
+        rt_w_ = width_px;
+        rt_h_ = height_px;
+    }
+
+    const RECT bind_rc{0, 0, width_px, height_px};
+    if (FAILED(rt_->BindDC(back_dc_.Get(), &bind_rc))) {
+        DiscardRenderTarget();
+        return false;
     }
 
     if (!image_bitmap_ && !image_bgra_.empty() && img_w_ > 0 && img_h_ > 0) {
@@ -143,6 +164,12 @@ bool LiveStickyWindow::EnsureRenderTarget() noexcept {
 void LiveStickyWindow::DiscardRenderTarget() noexcept {
     image_bitmap_.Reset();
     rt_.Reset();
+    if (back_dc_.IsValid() && back_old_bmp_ != nullptr) {
+        ::SelectObject(back_dc_.Get(), back_old_bmp_);
+        back_old_bmp_ = nullptr;
+    }
+    back_bmp_.Reset();
+    back_dc_.Reset();
     rt_w_ = 0;
     rt_h_ = 0;
 }
@@ -232,7 +259,7 @@ void LiveStickyWindow::RebuildToolbarButtons(
 }
 
 void LiveStickyWindow::DrawToolbarIcon(
-    ID2D1HwndRenderTarget* rt,
+    ID2D1RenderTarget* rt,
     ToolbarBtn id,
     const D2D1_RECT_F& r,
     ID2D1SolidColorBrush* fg) const noexcept {
@@ -315,8 +342,21 @@ void LiveStickyWindow::DrawToolbarIcon(
     }
 }
 
-void LiveStickyWindow::Render() noexcept {
-    if (!EnsureRenderTarget()) {
+void LiveStickyWindow::Render(const PhysicalRect* new_bounds) noexcept {
+    if (!hwnd_.IsValid()) return;
+    int32_t target_w = rt_w_;
+    int32_t target_h = rt_h_;
+    if (new_bounds != nullptr) {
+        target_w = std::max<int32_t>(1, new_bounds->width);
+        target_h = std::max<int32_t>(1, new_bounds->height);
+    } else if (target_w <= 0 || target_h <= 0) {
+        RECT rc{};
+        ::GetWindowRect(hwnd_.Get(), &rc);
+        target_w = std::max<int32_t>(1, rc.right - rc.left);
+        target_h = std::max<int32_t>(1, rc.bottom - rc.top);
+    }
+
+    if (!EnsureBackbuffer(target_w, target_h)) {
         return;
     }
 
@@ -394,10 +434,26 @@ void LiveStickyWindow::Render() noexcept {
     const HRESULT hr = rt_->EndDraw();
     if (hr == static_cast<HRESULT>(D2DERR_RECREATE_TARGET)) {
         DiscardRenderTarget();
+        return;
     }
+
+    // Atomic DWM commit: position + size + premultiplied pixels + opacity in one kernel call!
+    POINT pt_dst{};
+    POINT* pt_dst_ptr = nullptr;
+    if (new_bounds != nullptr) {
+        pt_dst = POINT{new_bounds->x, new_bounds->y};
+        pt_dst_ptr = &pt_dst;
+    }
+    SIZE sz{rt_w_, rt_h_};
+    POINT pt_src{0, 0};
+    BLENDFUNCTION bf{};
+    bf.BlendOp = AC_SRC_OVER;
+    bf.SourceConstantAlpha = OpacityPercentToAlphaByte(opacity_percent_);
+    bf.AlphaFormat = AC_SRC_ALPHA;
+    ::UpdateLayeredWindow(hwnd_.Get(), nullptr, pt_dst_ptr, &sz, back_dc_.Get(), &pt_src, 0, &bf, ULW_ALPHA);
 }
 
-void LiveStickyWindow::RenderStyleBar(ID2D1HwndRenderTarget* rt, float top_px, float width_px, float height_px) noexcept {
+void LiveStickyWindow::RenderStyleBar(ID2D1RenderTarget* rt, float top_px, float width_px, float height_px) noexcept {
     ComPtr<ID2D1SolidColorBrush> bar_bg, ring_br, dot_br, act_bg;
     rt->CreateSolidColorBrush(Rgba(24, 30, 40), bar_bg.ReleaseAndGetAddressOf());
     rt->CreateSolidColorBrush(Rgba(248, 250, 252), ring_br.ReleaseAndGetAddressOf());
@@ -436,7 +492,7 @@ void LiveStickyWindow::RenderStyleBar(ID2D1HwndRenderTarget* rt, float top_px, f
     }
 }
 
-void LiveStickyWindow::RenderToolbar(ID2D1HwndRenderTarget* rt, float top_px, float width_px, float height_px) noexcept {
+void LiveStickyWindow::RenderToolbar(ID2D1RenderTarget* rt, float top_px, float width_px, float height_px) noexcept {
     ComPtr<ID2D1SolidColorBrush> bar_bg, btn_bg, btn_hover, btn_active, btn_copy, fg_on, fg_dim;
     rt->CreateSolidColorBrush(Rgba(15, 23, 42), bar_bg.ReleaseAndGetAddressOf());
     rt->CreateSolidColorBrush(Rgba(30, 41, 59), btn_bg.ReleaseAndGetAddressOf());
@@ -476,7 +532,7 @@ void LiveStickyWindow::RenderToolbar(ID2D1HwndRenderTarget* rt, float top_px, fl
     }
 }
 
-void LiveStickyWindow::RenderHoverTooltip(ID2D1HwndRenderTarget* rt, const D2D1_RECT_F& area_rect) const noexcept {
+void LiveStickyWindow::RenderHoverTooltip(ID2D1RenderTarget* rt, const D2D1_RECT_F& area_rect) const noexcept {
     if (d2d_shared_ == nullptr || d2d_shared_->DWriteFactory() == nullptr) return;
     const wchar_t* tip = nullptr;
     for (const auto& hit : toolbar_hits_) {
@@ -513,7 +569,7 @@ void LiveStickyWindow::RenderHoverTooltip(ID2D1HwndRenderTarget* rt, const D2D1_
     if (fg) rt->DrawText(tip, static_cast<UINT32>(tlen), fmt.Get(), pr, fg.Get());
 }
 
-void LiveStickyWindow::RenderStatusPill(ID2D1HwndRenderTarget* rt, const D2D1_RECT_F& area_rect) noexcept {
+void LiveStickyWindow::RenderStatusPill(ID2D1RenderTarget* rt, const D2D1_RECT_F& area_rect) noexcept {
     if (d2d_shared_ == nullptr || status_text_.empty()) return;
     ComPtr<IDWriteTextFormat> fmt;
     if (FAILED(d2d_shared_->DWriteFactory()->CreateTextFormat(

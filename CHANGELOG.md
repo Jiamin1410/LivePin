@@ -4,6 +4,13 @@ All notable changes to **Project 001 (`LivePin`)** are documented in this file.
 
 ---
 
+## [1.3.1] — 2026-12-22 (Zero-Flicker Atomic Sticky Zoom)
+
+### Fixed
+- **Zero-Flicker Sticky Zoom**: migrated `LiveStickyWindow` from legacy `ID2D1HwndRenderTarget` + `SetWindowPos` resize to an atomic `ID2D1DCRenderTarget` + `CreateDIBSection` + `UpdateLayeredWindow` pipeline that commits new position, size, opacity, and rendered pixels in one atomic DWM transaction (completely eliminating 165Hz zoom flicker).
+
+---
+
 ## [1.3.0] — 2026-12-22 (Restrained Cobalt-Blue Design System & Selector Icons)
 
 ### Changed

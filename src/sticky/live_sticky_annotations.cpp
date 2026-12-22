@@ -201,10 +201,12 @@ void LiveStickyWindow::BeginInlineTextInput(float img_x, float img_y) noexcept {
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Microsoft YaHei UI"));
 
+    POINT scr_pt{ex, ey};
+    ::ClientToScreen(hwnd_.Get(), &scr_pt);
     HWND edit = ::CreateWindowExW(
-        0, L"EDIT", L"",
-        WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
-        ex, ey, ew, eh,
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"EDIT", L"",
+        WS_POPUP | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
+        scr_pt.x, scr_pt.y, ew, eh,
         hwnd_.Get(), nullptr, hinstance_, nullptr);
     if (edit == nullptr) return;
 

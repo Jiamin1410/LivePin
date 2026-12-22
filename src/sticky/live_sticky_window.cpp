@@ -91,7 +91,7 @@ Status LiveStickyWindow::Create(
     }
 
     HWND hwnd = ::CreateWindowExW(
-        WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
         kStickyWindowClass,
         L"LivePin Sticky",
         WS_POPUP,
@@ -104,8 +104,8 @@ Status LiveStickyWindow::Create(
 
     const BOOL disable_trans = TRUE;
     ::DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &disable_trans, sizeof(disable_trans));
+    Render(&bounds);
     ::ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-    Render();
     return Status::Ok();
 }
 
@@ -150,7 +150,6 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
         case WM_PAINT: {
             PAINTSTRUCT ps{};
             ::BeginPaint(hwnd, &ps);
-            Render();
             ::EndPaint(hwnd, &ps);
             return 0;
         }
@@ -436,13 +435,13 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
             dpi_ = HIWORD(wparam);
             const auto* suggested = reinterpret_cast<const RECT*>(lparam);
             if (suggested != nullptr) {
-                ::SetWindowPos(
-                    hwnd, HWND_TOPMOST,
+                const PhysicalRect nb{
                     suggested->left, suggested->top,
-                    suggested->right - suggested->left, suggested->bottom - suggested->top,
-                    SWP_NOACTIVATE);
+                    suggested->right - suggested->left, suggested->bottom - suggested->top};
+                Render(&nb);
+            } else {
+                Render();
             }
-            Render();
             return 0;
         }
 

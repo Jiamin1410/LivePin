@@ -118,15 +118,11 @@ void LiveStickyWindow::ShowBannerStatus(std::wstring text, UINT duration_ms) noe
 
 void LiveStickyWindow::ApplyWindowOpacity() noexcept {
     if (!hwnd_.IsValid()) return;
-    LONG_PTR ex = ::GetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE);
-    if (opacity_percent_ < 100) {
-        if ((ex & WS_EX_LAYERED) == 0) {
-            ::SetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE, ex | WS_EX_LAYERED);
-        }
-        ::SetLayeredWindowAttributes(hwnd_.Get(), 0, OpacityPercentToAlphaByte(opacity_percent_), LWA_ALPHA);
-    } else if ((ex & WS_EX_LAYERED) != 0) {
-        ::SetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE, ex & ~static_cast<LONG_PTR>(WS_EX_LAYERED));
-    }
+    BLENDFUNCTION bf{};
+    bf.BlendOp = AC_SRC_OVER;
+    bf.SourceConstantAlpha = OpacityPercentToAlphaByte(opacity_percent_);
+    bf.AlphaFormat = AC_SRC_ALPHA;
+    ::UpdateLayeredWindow(hwnd_.Get(), nullptr, nullptr, nullptr, nullptr, nullptr, 0, &bf, ULW_ALPHA);
 }
 
 void LiveStickyWindow::ResizeWindowForLayout(int32_t target_img_w, int32_t target_img_h) noexcept {
@@ -144,8 +140,8 @@ void LiveStickyWindow::ResizeWindowForLayout(int32_t target_img_w, int32_t targe
     if (!wa.IsEmpty() && next.width <= wa.width && next.height <= wa.height) {
         next = ClampRectToBounds(next, wa);
     }
-    ::SetWindowPos(hwnd_.Get(), HWND_TOPMOST, next.x, next.y, next.width, next.height, SWP_NOACTIVATE);
-    Render();
+    // Atomic position + size + pixel commit via UpdateLayeredWindow -> 0% resize flicker!
+    Render(&next);
 }
 
 void LiveStickyWindow::ApplyZoomNotches(int notches) noexcept {

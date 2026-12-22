@@ -103,9 +103,9 @@ private:
     LRESULT HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) noexcept;
 
     // Rendering (live_sticky_render.cpp & live_sticky_annotations.cpp)
-    bool EnsureRenderTarget() noexcept;
+    bool EnsureBackbuffer(int32_t width_px, int32_t height_px) noexcept;
     void DiscardRenderTarget() noexcept;
-    void Render() noexcept;
+    void Render(const PhysicalRect* new_bounds = nullptr) noexcept;
     void RenderAnnotationsLayer(ID2D1RenderTarget* rt, const D2D1_RECT_F& img_rc) const noexcept;
     void RenderSingleAnnotation(
         ID2D1RenderTarget* rt,
@@ -113,11 +113,11 @@ private:
         const D2D1_RECT_F& img_rc,
         float sx,
         float sy) const noexcept;
-    void RenderStyleBar(ID2D1HwndRenderTarget* rt, float top_px, float width_px, float height_px) noexcept;
-    void RenderToolbar(ID2D1HwndRenderTarget* rt, float top_px, float width_px, float height_px) noexcept;
-    void DrawToolbarIcon(ID2D1HwndRenderTarget* rt, ToolbarBtn id, const D2D1_RECT_F& r, ID2D1SolidColorBrush* fg) const noexcept;
-    void RenderStatusPill(ID2D1HwndRenderTarget* rt, const D2D1_RECT_F& area_rect) noexcept;
-    void RenderHoverTooltip(ID2D1HwndRenderTarget* rt, const D2D1_RECT_F& area_rect) const noexcept;
+    void RenderStyleBar(ID2D1RenderTarget* rt, float top_px, float width_px, float height_px) noexcept;
+    void RenderToolbar(ID2D1RenderTarget* rt, float top_px, float width_px, float height_px) noexcept;
+    void DrawToolbarIcon(ID2D1RenderTarget* rt, ToolbarBtn id, const D2D1_RECT_F& r, ID2D1SolidColorBrush* fg) const noexcept;
+    void RenderStatusPill(ID2D1RenderTarget* rt, const D2D1_RECT_F& area_rect) noexcept;
+    void RenderHoverTooltip(ID2D1RenderTarget* rt, const D2D1_RECT_F& area_rect) const noexcept;
     int32_t ComputeToolbarHeightPx(int32_t win_w_px) const noexcept;
     int32_t ComputeStyleBarHeightPx(int32_t win_w_px) const noexcept;
     void ComputeLayoutMetrics(D2D1_RECT_F* out_img_rc, float* out_style_y, float* out_style_h, float* out_tb_y, float* out_tb_h) const noexcept;
@@ -153,8 +153,11 @@ private:
     CloseCallback on_close_;
 
     UniqueHwnd hwnd_;
-    ComPtr<ID2D1HwndRenderTarget> rt_;
+    ComPtr<ID2D1DCRenderTarget> rt_;
     ComPtr<ID2D1Bitmap> image_bitmap_;
+    UniqueMemoryDc back_dc_;
+    UniqueBitmap back_bmp_;
+    HGDIOBJ back_old_bmp_ = nullptr;
     int32_t rt_w_ = 0;
     int32_t rt_h_ = 0;
     uint32_t dpi_ = 96;
