@@ -1,4 +1,5 @@
 #include "livepin/core/ocr_preprocess.h"
+#include "livepin/core/ppocr_postprocess.h"
 #include "livepin/core/sticky_model.h"
 #include "livepin/core/table_reconstructor.h"
 #include "livepin/core/translation_protocol.h"
@@ -228,6 +229,50 @@ void TestOcrPreprocessAndDualLanguageFusion() {
     LP_EXPECT_EQ(zh.lines[1].text, std::string("中文标题测试"));
 }
 
+void TestPpOcrPostProcessAndCtcDecoder() {
+    // 1. Dictionary parsing handles CRLF/LF + UTF-8 BOM + trailing space class
+    const std::string raw = "\xEF\xBB\xBF\xE9\x93\xB6\r\n\xE8\xA1\x8C\nA\n";  // 银, 行, A
+    const auto dict = livepin::ParsePpOcrDictionaryBytes(raw);
+    LP_EXPECT_EQ(dict.size(), static_cast<size_t>(5));  // blank, 银, 行, A, " "
+    LP_EXPECT_EQ(dict[0], std::string(""));
+    LP_EXPECT_EQ(dict[1], std::string("银"));
+    LP_EXPECT_EQ(dict[2], std::string("行"));
+    LP_EXPECT_EQ(dict[4], std::string(" "));
+
+    // 2. Det tensor prep produces 32-aligned dimensions and finite normalized floats
+    std::vector<uint8_t> img(120u * 40u * 4u, 240u);
+    const auto det = livepin::PreparePpOcrDetInput(img.data(), 120, 40, 120 * 4);
+    LP_EXPECT_TRUE((det.tensor_w % 32) == 0 && (det.tensor_h % 32) == 0);
+    LP_EXPECT_EQ(det.tensor_chw.size(), static_cast<size_t>(det.tensor_w) * static_cast<size_t>(det.tensor_h) * 3u);
+
+    // 3. Connected-component DBNet box extraction maps unclipped box into original bounds
+    std::vector<float> prob(static_cast<size_t>(det.tensor_w) * static_cast<size_t>(det.tensor_h), 0.0f);
+    for (int y = 30; y < 44; ++y) {
+        for (int x = 35; x < 120; ++x) {
+            if (x < det.scaled_w && y < det.scaled_h) {
+                prob[static_cast<size_t>(y) * static_cast<size_t>(det.tensor_w) + static_cast<size_t>(x)] = 0.92f;
+            }
+        }
+    }
+    const auto boxes = livepin::ExtractPpOcrDetBoxes(prob.data(), det, 120, 40);
+    LP_EXPECT_EQ(boxes.size(), static_cast<size_t>(1));
+    LP_EXPECT_TRUE(boxes[0].x >= 0 && boxes[0].Right() <= 120);
+    LP_EXPECT_TRUE(boxes[0].y >= 0 && boxes[0].Bottom() <= 40);
+
+    // 4. CTC greedy decoding collapses repeats, skips blank 0, and maps word X bounds
+    // Sequence: [0, 1(银), 1(银), 0, 2(行), 4(' '), 3(A)]
+    const int32_t T = 7, C = 5;
+    std::vector<float> logits(static_cast<size_t>(T * C), 0.01f);
+    const int seq[7] = {0, 1, 1, 0, 2, 4, 3};
+    for (int t = 0; t < T; ++t) logits[static_cast<size_t>(t * C + seq[t])] = 0.95f;
+    const auto dec = livepin::DecodePpOcrCtcGreedy(logits.data(), T, C, dict, livepin::PhysicalRect{10, 5, 70, 20});
+    LP_EXPECT_EQ(dec.text, std::string("银行 A"));
+    LP_EXPECT_EQ(dec.words.size(), static_cast<size_t>(2));
+    LP_EXPECT_EQ(dec.words[0].text, std::string("银行"));
+    LP_EXPECT_EQ(dec.words[1].text, std::string("A"));
+    LP_EXPECT_TRUE(dec.confidence > 0.9f);
+}
+
 }  // namespace
 
 int main() {
@@ -236,5 +281,6 @@ int main() {
     Test5x4TableReconstructionBorderlessAndBordered();
     TestTranslationProtocolAndUrlParser();
     TestOcrPreprocessAndDualLanguageFusion();
+    TestPpOcrPostProcessAndCtcDecoder();
     return livepin_test::FinalizeSuite("test_sticky_core");
 }

@@ -35,13 +35,20 @@ struct TextItem {
     COLORREF icon_col = RGB(0, 120, 215);
 };
 
+struct HighlightBox {
+    RECT rc{};
+    COLORREF col = RGB(255, 255, 0);
+};
+
 struct OcrScenario {
     const char* name = "";
     int width = 400;
     int height = 200;
     COLORREF bg = RGB(255, 255, 255);
     bool draw_grid = false;
+    bool draw_outer_box = false;
     COLORREF grid_col = RGB(200, 200, 200);
+    std::vector<HighlightBox> highlights;
     std::vector<TextItem> items;
     std::string expected_utf8;
     double min_accuracy = 0.0;  // Enforced gate in [0.0, 1.0]
@@ -64,6 +71,19 @@ std::vector<uint8_t> RenderScenarioBitmap(const OcrScenario& sc) {
     RECT full{0, 0, sc.width, sc.height};
     livepin::UniqueBrush bg_brush(::CreateSolidBrush(sc.bg));
     ::FillRect(dc.Get(), &full, bg_brush.Get());
+
+    for (const auto& hb : sc.highlights) {
+        livepin::UniqueBrush hbr(::CreateSolidBrush(hb.col));
+        ::FillRect(dc.Get(), &hb.rc, hbr.Get());
+    }
+    if (sc.draw_outer_box) {
+        livepin::UniquePen pen(::CreatePen(PS_SOLID, 2, RGB(20, 20, 20)));
+        HGDIOBJ old_pen = ::SelectObject(dc.Get(), pen.Get());
+        HGDIOBJ old_br = ::SelectObject(dc.Get(), ::GetStockObject(NULL_BRUSH));
+        ::Rectangle(dc.Get(), 8, 34, sc.width - 8, sc.height - 6);
+        ::SelectObject(dc.Get(), old_br);
+        ::SelectObject(dc.Get(), old_pen);
+    }
 
     if (sc.draw_grid) {
         livepin::UniquePen pen(::CreatePen(PS_SOLID, 1, sc.grid_col));
@@ -390,14 +410,158 @@ std::vector<OcrScenario> BuildScenarios() {
         list.push_back(std::move(s));
     }
 
+    // 13. Excel Bank Form (Yellow highlights + SimSun/YaHei + Red asterisks + outer black border)
+    {
+        OcrScenario s{};
+        s.name = "13_Excel_BankForm_Yellow";
+        s.width = 640;
+        s.height = 246;
+        s.bg = RGB(255, 255, 255);
+        s.draw_outer_box = true;
+        s.highlights = {
+            {{190, 44, 610, 74}, RGB(255, 255, 0)},
+            {{190, 82, 610, 112}, RGB(255, 255, 0)},
+            {{190, 122, 610, 152}, RGB(255, 255, 0)},
+            {{190, 162, 610, 192}, RGB(255, 255, 0)},
+            {{190, 202, 610, 232}, RGB(255, 255, 0)}
+        };
+        s.items = {
+            {12, 10, L"Microsoft YaHei UI", 16, FW_BOLD, RGB(0, 0, 0), L"Bank Information \u94F6\u884C\u4FE1\u606F"},
+            {14, 52, L"Microsoft YaHei UI", 15, FW_NORMAL, RGB(0, 0, 0), L"\u5F00\u6237\u540D Beneficiary"},
+            {196, 52, L"SimSun", 15, FW_NORMAL, RGB(0, 0, 0), L"\u5F20\u4E09\u4E30"},
+            {14, 90, L"Microsoft YaHei UI", 15, FW_NORMAL, RGB(0, 0, 0), L"\u94F6\u884C\u5361\u53F7 Bank Account No"},
+            {196, 90, L"Microsoft YaHei UI", 15, FW_NORMAL, RGB(0, 0, 0), L"622200000"},
+            {14, 126, L"Microsoft YaHei UI", 15, FW_NORMAL, RGB(0, 0, 0), L"\u94F6\u884C\u5206\u884C\u652F\u884C\u540D\u79F0"},
+            {14, 144, L"Microsoft YaHei UI", 14, FW_NORMAL, RGB(0, 0, 0), L"Bank Branch Name"},
+            {196, 130, L"SimSun", 15, FW_NORMAL, RGB(0, 0, 0), L"\u793A\u4F8B\u94F6\u884C\u6D4B\u8BD5\u5E02\u4E2D\u5FC3\u5927\u9053\u652F\u884C"},
+            {14, 166, L"Microsoft YaHei UI", 15, FW_NORMAL, RGB(0, 0, 0), L"\u94F6\u884C\u884C\u53F7"},
+            {14, 184, L"Microsoft YaHei UI", 14, FW_NORMAL, RGB(0, 0, 0), L"Bank Key"},
+            {196, 170, L"Microsoft YaHei UI", 15, FW_NORMAL, RGB(0, 0, 0), L"10001"},
+            {14, 210, L"Microsoft YaHei UI", 15, FW_NORMAL, RGB(0, 0, 0), L"\u540C\u57CE\uFF0851\uFF09\u6216\u5F02\u5730\uFF0852\uFF09"},
+            {196, 210, L"Microsoft YaHei UI", 15, FW_NORMAL, RGB(0, 0, 0), L"52"}
+        };
+        s.expected_utf8 = "Bank Information 银行信息 开户名 Beneficiary 张三丰 银行卡号 Bank Account No 622200000 银行分行支行名称 示例银行测试市中心大道支行 Bank Branch Name 银行行号 10001 Bank Key 同城（51）或异地（52） 52";
+        s.min_accuracy = 0.92;
+        list.push_back(std::move(s));
+    }
+
+    // 14. Dense SimSun (宋体) 14px Chinese Office Document
+    {
+        OcrScenario s{};
+        s.name = "14_SimSun_Office_14px";
+        s.width = 480;
+        s.height = 92;
+        s.bg = RGB(255, 255, 255);
+        s.items = {
+            {16, 16, L"SimSun", 14, FW_NORMAL, RGB(15, 15, 15), L"\u7B2C\u4E00\u6761\uFF1A\u94F6\u884C\u8D26\u6237\u53D8\u66F4\u9700\u63D0\u524D\u4E09\u4E2A\u5DE5\u4F5C\u65E5\u63D0\u4EA4\u4E66\u9762\u7533\u8BF7\u3002"},
+            {16, 48, L"SimSun", 14, FW_NORMAL, RGB(15, 15, 15), L"\u7B2C\u4E8C\u6761\uFF1A\u8D22\u52A1\u90E8\u5BA1\u6838\u901A\u8FC7\u540E\u4E8E\u6B21\u670815\u65E5\u524D\u5B8C\u6210\u7ED3\u7B97\u3002"}
+        };
+        s.expected_utf8 = "第一条：银行账户变更需提前三个工作日提交书面申请。第二条：财务部审核通过后于次月15日前完成结算。";
+        s.min_accuracy = 0.92;
+        list.push_back(std::move(s));
+    }
+
+    // 15. Red Error Alert & Blue Hyperlink Text
+    {
+        OcrScenario s{};
+        s.name = "15_Colored_Links_Errors";
+        s.width = 460;
+        s.height = 88;
+        s.bg = RGB(255, 255, 255);
+        s.items = {
+            {16, 16, L"Microsoft YaHei UI", 15, FW_NORMAL, RGB(217, 48, 37), L"\u9519\u8BEF\uFF1A\u9A8C\u8BC1\u7801\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u91CD\u65B0\u83B7\u53D6 (ERR_401)"},
+            {16, 48, L"Microsoft YaHei UI", 15, FW_NORMAL, RGB(26, 115, 232), L"\u67E5\u770B\u8BE6\u7EC6\u6587\u6863 https://docs.livepin.dev/ocr"}
+        };
+        s.expected_utf8 = "错误：验证码已过期，请重新获取 (ERR_401) 查看详细文档 https://docs.livepin.dev/ocr";
+        s.min_accuracy = 0.92;
+        list.push_back(std::move(s));
+    }
+
+    // 16. Invoice / Tax ID / Mixed Currency Receipt
+    {
+        OcrScenario s{};
+        s.name = "16_Invoice_TaxID_Digits";
+        s.width = 460;
+        s.height = 96;
+        s.bg = RGB(252, 252, 250);
+        s.items = {
+            {16, 14, L"Microsoft YaHei UI", 15, FW_NORMAL, RGB(30, 30, 30), L"\u7EB3\u7A0E\u4EBA\u8BC6\u522B\u53F7\uFF1A91440101MA59K8X27B"},
+            {16, 42, L"Microsoft YaHei UI", 15, FW_NORMAL, RGB(30, 30, 30), L"\u53D1\u7968\u53F7\u7801\uFF1A244420000018934561"},
+            {16, 70, L"Microsoft YaHei UI", 15, FW_BOLD, RGB(30, 30, 30), L"\u4EF7\u7A0E\u5408\u8BA1\uFF1A8,640.50\u5143"}
+        };
+        s.expected_utf8 = "纳税人识别号：91440101MA59K8X27B 发票号码：244420000018934561 价税合计：8,640.50元";
+        s.min_accuracy = 0.92;
+        list.push_back(std::move(s));
+    }
+
+    // 17. Mixed Bold Heading & Body Web UI Card (Light Gray Card)
+    {
+        OcrScenario s{};
+        s.name = "17_WebCard_MixedWeight";
+        s.width = 460;
+        s.height = 92;
+        s.bg = RGB(241, 245, 249);
+        s.items = {
+            {16, 14, L"Microsoft YaHei UI", 18, FW_BOLD, RGB(15, 23, 42), L"\u7CFB\u7EDF\u66F4\u65B0\u65E5\u5FD7 Release v0.5"},
+            {16, 48, L"Microsoft YaHei UI", 14, FW_NORMAL, RGB(51, 65, 85), L"\u65B0\u589E\u79BB\u7EBFPP-OCRv4\u5F15\u64CE\uFF0C\u652F\u6301\u8868\u683C\u8FD8\u539F\u4E0E\u539F\u5730\u7FFB\u8BD1\u3002"}
+        };
+        s.expected_utf8 = "系统更新日志 Release v0.5 新增离线PP-OCRv4引擎，支持表格还原与原地翻译。";
+        s.min_accuracy = 0.92;
+        list.push_back(std::move(s));
+    }
+
+    // 18. Dense JSON API Payload (Consolas 14px Dark Background)
+    {
+        OcrScenario s{};
+        s.name = "18_DarkJSON_Payload_14px";
+        s.width = 460;
+        s.height = 88;
+        s.bg = RGB(24, 24, 27);
+        s.items = {
+            {14, 16, L"Consolas", 14, FW_NORMAL, RGB(206, 145, 120), L"{\"status\":\"ok\",\"code\":200,\"latency_ms\":89}"},
+            {14, 46, L"Consolas", 14, FW_NORMAL, RGB(156, 220, 254), L"{\"engine\":\"PP-OCRv4\",\"lang\":\"zh-CN\"}"}
+        };
+        s.expected_utf8 = "{\"status\":\"ok\",\"code\":200,\"latency_ms\":89} {\"engine\":\"PP-OCRv4\",\"lang\":\"zh-CN\"}";
+        s.min_accuracy = 0.90;
+        list.push_back(std::move(s));
+    }
+
     return list;
 }
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     livepin::EnablePerMonitorDpiAwarenessV2();
     livepin::OcrEngineManager mgr;
+
+    // Optional manual real-screenshot verification: test_ocr_accuracy.exe --raw <bgra_file> <w> <h>
+    if (argc == 5 && std::strcmp(argv[1], "--raw") == 0) {
+        const int32_t rw = std::atoi(argv[3]);
+        const int32_t rh = std::atoi(argv[4]);
+        FILE* fp = std::fopen(argv[2], "rb");
+        if (fp != nullptr && rw > 0 && rh > 0) {
+            std::vector<uint8_t> buf(static_cast<size_t>(rw) * static_cast<size_t>(rh) * 4u);
+            const size_t got = std::fread(buf.data(), 1, buf.size(), fp);
+            std::fclose(fp);
+            if (got == buf.size()) {
+                auto res = mgr.Recognize(buf.data(), rw, rh, rw * 4);
+                if (res.ok()) {
+                    const auto& doc = res.value();
+                    std::printf("[REAL-IMAGE] Engine=%s | %.1f ms | lines=%u\n",
+                                doc.engine_name.c_str(), doc.elapsed_ms, static_cast<unsigned>(doc.lines.size()));
+                    for (size_t i = 0; i < doc.lines.size(); ++i) {
+                        std::printf("  L%02u (conf=%.2f): %s\n",
+                                    static_cast<unsigned>(i + 1), doc.lines[i].confidence, doc.lines[i].text.c_str());
+                    }
+                    mgr.Unload();
+                    return 0;
+                }
+            }
+        }
+        return 1;
+    }
+
     const auto scenarios = BuildScenarios();
 
     double sum_acc = 0.0;

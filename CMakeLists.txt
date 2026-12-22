@@ -89,6 +89,7 @@ add_library(
         src/gif/clip_payload.cpp
         src/sticky/sticky_model.cpp
         src/sticky/ocr_preprocess.cpp
+        src/sticky/ppocr_postprocess.cpp
         src/sticky/table_reconstructor.cpp
         src/sticky/translation_protocol.cpp
 )
@@ -202,6 +203,7 @@ add_library(
         src/sticky/sticky_session_manager.cpp
 )
 target_include_directories(livepin_sticky PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_include_directories(livepin_sticky SYSTEM PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/onnxruntime/include)
 target_link_libraries(
     livepin_sticky
     PUBLIC
