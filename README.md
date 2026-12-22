@@ -1,75 +1,112 @@
-# LivePin — Windows 原生极致性能动态屏幕效率工具
+# LivePin
 
-**LivePin** 是一款使用纯原生 **C11 / C++17 + Win32 / DWM / Direct2D / DXGI / ONNX Runtime** 打造的超轻量级 Windows 桌面效率工具（绿色便携单文件主程序仅 **~500 KB**，常驻托盘空闲内存 **< 2 MB**，空闲 CPU **0.0%**，全面支持 `PerMonitorV2` 高分屏多显示器）。
+[中文](README.md) | [English](README.en.md)
 
----
+**LivePin** 是一款面向 Windows 10/11 的轻量级屏幕工具，使用原生 C/C++ 与系统底层接口（Win32、Direct2D、DWM、DXGI）编写。主程序体积约 500 KB，常驻系统托盘空闲内存约 2 MB，不依赖 Electron 或浏览器内核。
 
-## 核心功能一览
+它把日常高频的三个屏幕动作整合在一起：**截图（带标注与离线识字）**、**框选录 GIF 并自动进剪贴板**、**局部窗口画中画置顶**。
 
-### 1. 任意窗口「局部画中画」置顶 (`Live PiP` · 默认快捷键 `Alt+2`)
-- 基于 Windows 底层 **DWM Thumbnail API**（零 CPU 帧拷贝、自动跟随 60/120/165Hz 刷新率），即使源窗口被其他全屏应用遮挡，画中画内容依然实时更新；针对特殊窗口自动回退屏幕区域采样模式。
-- **操作方式**：
-  - **左键拖动**：自由移动，自动磁吸屏幕边缘。
-  - **鼠标滚轮**：25% ～ 400% 无级流畅缩放（`WM_WINDOWPOSCHANGED` 同帧无闪烁同步）。
-  - **`Ctrl + 滚轮`**：调节窗口透明度（30% ～ 100%）。
-  - **右键菜单 / 点击穿透**：支持开启鼠标穿透（不挡底层操作），随时从托盘一键恢复；支持多画中画同时运行。
-  - **左键双击**：立即唤醒并切回源窗口；按 `Esc` 关闭当前画中画。
-
-### 2. 极速「框选录 GIF + 自动进剪贴板」(`Instant GIF` · 默认快捷键 `Alt+3`)
-- **DXGI Desktop Duplication** 硬件桌面采集（含高速 GDI `BitBlt` 自动回退）+ 纯 C11 增量 GIF89a 编码核（全等帧合并、帧间脏矩形透明差分、精确调色板 / RGB555 中位切分量化、LZW 编码）。
-- **严格体积封顶保障**：默认上限 **25 MB**（可在设置中心自定义 `5 ~ 100 MB`），采用事务式帧提交与自动回滚机制，确保生成文件绝不超出体积阈值。
-- **停止即粘贴**：录制结束自动将动图以 `CF_HDROP` + `HTML Format` + `image/gif` 多格式并发写入剪贴板，在微信、飞书、QQ、浏览器中直接 **`Ctrl+V`** 即可发送。
-- 支持自隐身呼吸虚线框（`WDA_EXCLUDEFROMCAPTURE`，录不到边框自身）、录制光标与鼠标点击波纹、以及最近 20 个临时动图自动轮转清理。
-
-### 3. 「截图识字」悬浮贴纸 (`Live Sticky` · 默认快捷键 `Alt+1`)
-纯粹、极简、专注做好一件事——**高清置顶贴纸 + 离线高精度划选提取文字**：
-- **双引擎离线 OCR（默认 0 MB 常驻内存）**：
-  - **首选 `PP-OCRv4` 深度学习引擎**（按需动态加载 `onnxruntime.dll`，关闭全部贴纸即自动卸载，18 类真实桌面场景实测平均准确率 **98.7%**，涵盖细宋体、深色代码、黄色高亮表单、12px 状态栏、发票税号等）。
-  - **内置 Windows 离线 OCR 双语引擎回退**：即使未安装模型包，也能开箱即用。
-- **极简底部工具条**：
-  - **提取文字**：一键离线识字，鼠标移到文字上自动变为光标，像网页一样直接拖动划选文字，按 `Ctrl+C`（或点击选中后出现的 **复制选中** 按钮）即可复制粘贴到任意软件；支持 `Ctrl+A` 全选；再次点击 **退出选字** 恢复拖动。
-  - **画框 / 箭头 / 画笔 / 打字**：Snipaste 风格矢量标注工具，激活后自动展开 6 色调色板与 `细 / 中 / 粗` 笔触选择；支持 `Ctrl+Z` / `Ctrl+Y` 撤销与重做，打字标注原生支持中文输入法（`Enter` 确认、`Esc` 取消）。
-  - **复制截图**：标注完成后一键将**原图 + 矢量标注**按 1:1 高清分辨率合成写入剪贴板（`Ctrl+C` 亦可），直接粘贴到微信/飞书/文档。
-  - **✕**：关闭当前贴纸（也支持双击贴纸或按 `Esc` 快速关闭）。
+![LivePin Overview](docs/images/hero-overview.png)
 
 ---
 
-## 快速上手
+## 核心功能与典型场景
 
-1. 双击运行 `LivePin.exe`，程序静默常驻右下角系统托盘。
-2. 默认全局快捷键（均可在托盘右键 → **「设置中心...」** 自由修改并即时生效）：
-   - `Ctrl+Shift+A`：统一智能框选（支持窗口 Z-Order 自动吸附、11×11 放大镜取色、选后一键选功能）
-   - `Alt+1`：截图识字（贴纸提取文字）
-   - `Alt+2`：局部画中画置顶
-   - `Alt+3`：极速框选录 GIF
-3. **启用 `PP-OCRv4` 高精度离线识别（推荐）**：
-   - 若使用的是完整离线版压缩包（含 `models\` 目录），开箱即用无需额外操作。
-   - 若使用的是极简便携版，只需执行一次内置脚本自动拉取官方模型（约 26 MB，保存至 `%LOCALAPPDATA%\LivePin\models`）：
-     ```powershell
-     powershell -ExecutionPolicy Bypass -File .\tools\download_ocr_models.ps1
-     ```
+### 1. 截图：置顶贴纸、标注与离线提取文字（`Alt + 1`）
 
----
+框选区域后会生成一个无边框置顶贴纸窗，方便一边对照一边操作。
 
-## 配置文件、日志与崩溃转储
+![Screenshot, Annotation and Offline OCR](docs/images/feature-screenshot.png)
 
-- 配置文件：`%LOCALAPPDATA%\LivePin\config.json`（原子写入，支持图形化设置中心热更新）
-- 运行日志：`%LOCALAPPDATA%\LivePin\logs\livepin.log`
-- 异常转储：`%LOCALAPPDATA%\LivePin\crashes\LivePin_*.dmp`（动态加载 `dbghelp.dll`，仅在极端异常时生成标准 `MiniDump`）
+- **常用标注**：支持画框、箭头、画笔、打字（支持中文输入法），提供 6 种常用颜色与 3 档粗细，支持 `Ctrl + Z` / `Ctrl + Y` 撤销与重做。
+- **离线提取文字**：点击工具栏第一个识字图标，即可像网页一样直接在截图上划选并复制文字。默认优先加载本地 `PP-OCRv4` 离线模型（仅在点击识字时按需加载，关闭贴纸自动释放内存），未安装模型时自动回退至 Windows 系统自带离线 OCR，**全程本地运行，不上传图片**。
+- **便捷交互**：滚轮平滑缩放（无闪烁）、`Ctrl + 滚轮` 调透明度、边缘自动吸附；窄图工具栏会自动换行展开，所有图标一步点击可达。`Ctrl + C` 在选中文字时复制文字，未选文字时直接复制合成标注后的截图。
+
+**典型场景**：
+- 截下报错日志、银行卡号、收件信息或 PDF 段落，直接划选复制文字粘贴到别处。
+- 给同事指出界面问题：截完图画框、拉箭头、写上说明，按 `Ctrl + C` 直接发到微信或飞书。
+- 把参考图、设计稿或验证码贴在屏幕一角，边看边写文档。
 
 ---
 
-## 从源码构建与测试（开发者）
+### 2. 框选录 GIF：停止即进剪贴板（`Alt + 3`）
 
-环境要求：Windows 10/11 x64、CMake 3.24+、MinGW-w64 GCC（C11 / C++17）。
+框选任意屏幕区域即可录制动图，录制结束后自动写入剪贴板，无需手动找文件上传。
+
+![Instant GIF to Clipboard](docs/images/feature-gif.png)
+
+- **即录即贴**：停止录制后同时以文件与图像格式写入剪贴板，在微信、飞书、QQ、浏览器或文档中直接 `Ctrl + V` 即可发送。
+- **干净无干扰**：录制虚线框开启了防捕获属性，不会出现在最终动图中；可选录制光标与点击波纹。
+- **体积可控**：内置纯 C 帧间差分压缩编码器，默认限制单文件不超过 `25 MB`（可在设置中心调整为 `5 ~ 100 MB`），并自动轮转清理本地临时缓存。
+
+**典型场景**：
+- 提 Bug 或写操作教程时，录一段 5～10 秒的操作演示，直接 `Ctrl + V` 贴进工单或聊天窗口。
+- 在群里快速展示动画效果或交互流程，省去录屏、转码、找文件再发送的步骤。
+
+---
+
+### 3. 局部画中画置顶（`Alt + 2`）
+
+把某个窗口的局部区域实时投影为一个置顶小窗，即使源窗口被其他全屏应用遮挡，画面依然实时刷新。
+
+![Live PiP Window](docs/images/feature-pip.png)
+
+- **低占用实时同步**：基于 Windows DWM 硬件缩略图投影，几乎不占用 CPU。
+- **灵活悬浮**：支持滚轮缩放、`Ctrl + 滚轮` 调透明度、鼠标穿透（不阻挡底层点击，可从托盘一键恢复）以及双击快速切回源窗口。
+- **说明**：画中画跟踪的是目标**窗口**而非浏览器后台标签页；如需盯浏览器内的某个网页或视频，将该标签页拖成独立窗口（不要最小化）再用其他窗口覆盖即可持续刷新。
+
+**典型场景**：
+- 盯终端编译输出、模型训练日志或大文件下载进度条，同时全屏处理其他工作。
+- 只裁切监控仪表盘、股票/汇率数字或倒计时的一小块置顶，裁掉周围无关界面。
+- 会议共享屏幕或网课窗口局部置顶，方便边看边记笔记。
+
+---
+
+## 下载与使用
+
+### 方式一：下载绿色便携版（推荐）
+
+前往本仓库的 [Releases](https://github.com/YH10086/LivePin/releases) 页面（或使用本地打包产物），提供两种压缩包，解压即可直接运行，无需安装：
+
+- `LivePin-vX.Y.Z-win64-full-ocr.zip`（约 18 MB）：已包含 `PP-OCRv4` 离线模型与 `onnxruntime.dll`，解压双击 `LivePin.exe` 即可获得完整的高精度离线识字体验。
+- `LivePin-vX.Y.Z-win64-portable.zip`（约 240 KB）：仅含主程序，默认使用 Windows 自带离线 OCR；如需升级至 `PP-OCRv4`，在解压目录运行一次随包附带的下载脚本即可：
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\tools\download_ocr_models.ps1
+  ```
+
+### 默认快捷键
+
+双击运行 `LivePin.exe` 后，程序静默常驻在右下角系统托盘。右键托盘图标可打开 **「设置中心」** 自定义快捷键、GIF 帧率/体积上限、开机自启与画中画默认参数，保存后立即生效。
+
+| 默认快捷键 | 功能 | 说明 |
+| :--- | :--- | :--- |
+| `Ctrl + Shift + A` | 智能框选 | 悬停自动吸附窗口，框选后通过底部图标选择「画中画 / 录 GIF / 截图」 |
+| `Alt + 1` | 截图 | 框选后直接生成置顶贴纸，支持标注与离线提取文字 |
+| `Alt + 2` | 局部画中画 | 框选窗口局部并实时置顶显示 |
+| `Alt + 3` | 录 GIF | 框选区域录制动图，停止后自动写入剪贴板 |
+| `Esc` | 退出 / 关闭 | 取消框选、退出标注模式或关闭当前置顶窗 |
+
+### 数据与日志位置
+
+- 配置文件：`%LOCALAPPDATA%\LivePin\config.json`
+- 离线 OCR 模型：`%LOCALAPPDATA%\LivePin\models\`（便携版优先读取程序同级 `models\` 目录）
+- 运行日志与崩溃转储：`%LOCALAPPDATA%\LivePin\logs\` 与 `%LOCALAPPDATA%\LivePin\crashes\`
+
+---
+
+## 从源码构建（开发者）
+
+构建环境：Windows 10/11 x64、CMake 3.24+、MinGW-w64 GCC（C11 / C++17）。
 
 ```powershell
-# 编译 Debug + Release（-Wall -Wextra -Wpedantic -Werror 零警告）并运行全部 14 项 CTest
+# 编译 Debug 与 Release（零警告门禁）并运行全部 14 项 CTest 自动化测试
 powershell -ExecutionPolicy Bypass -File .\tools\build.ps1 -Config All
 
-# 打包绿色便携发布包（dist\LivePin-v1.0.0-win64-portable.zip + SHA256SUMS.txt）
-powershell -ExecutionPolicy Bypass -File .\tools\package.ps1 -Version 1.0.0
+# 打包极简便携版（输出至 dist\）
+powershell -ExecutionPolicy Bypass -File .\tools\package.ps1 -Version 1.3.1
 
-# 打包内含 PP-OCRv4 模型的一体离线版
-powershell -ExecutionPolicy Bypass -File .\tools\package.ps1 -Version 1.0.0 -IncludeOcrModels
+# 打包内置 PP-OCRv4 离线模型的完整版
+powershell -ExecutionPolicy Bypass -File .\tools\package.ps1 -Version 1.3.1 -IncludeOcrModels
 ```
+
+更新记录详见 [CHANGELOG.md](CHANGELOG.md)。

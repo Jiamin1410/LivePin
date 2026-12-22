@@ -1,0 +1,112 @@
+# LivePin
+
+[中文](README.md) | [English](README.en.md)
+
+**LivePin** is a lightweight native Windows 10/11 screen utility written in C/C++ on top of Win32, Direct2D, DWM, and DXGI. The executable is around 500 KB, uses roughly 2 MB of memory while idle in the system tray, and has no Electron or browser runtime dependency.
+
+It brings three everyday screen workflows into one small tool: **Screenshot (with annotations & offline OCR)**, **Region GIF Recording straight to clipboard**, and **Live Picture-in-Picture (PiP) region pinning**.
+
+![LivePin Overview](docs/images/hero-overview.png)
+
+---
+
+## Features & Use Cases
+
+### 1. Screenshot: Pin, Annotate & Offline OCR (`Alt + 1`)
+
+Selecting a region creates a borderless always-on-top sticky window so you can reference, annotate, or copy text from it while working elsewhere.
+
+![Screenshot, Annotation and Offline OCR](docs/images/feature-screenshot.png)
+
+- **Vector Annotations**: Rectangle, tapered arrow, freehand brush, and inline text (with native IME support), paired with 6 colors, 3 stroke widths, and `Ctrl + Z` / `Ctrl + Y` undo/redo.
+- **Offline Text Extraction**: Click the OCR icon to highlight and copy text directly on the screenshot. Uses lazy-loaded local `PP-OCRv4` models via ONNX Runtime when installed (unloaded automatically when sticky windows close), and falls back to built-in Windows Offline OCR otherwise. **No images are ever uploaded.**
+- **Clean Interaction**: Flicker-free scroll-wheel zoom, `Ctrl + wheel` opacity, edge snapping, and an auto-wrapping icon bar that keeps every tool one click away even on narrow captures. `Ctrl + C` copies selected text when active, or copies the screenshot with annotations baked in.
+
+**Common use cases**:
+- Grabbing error messages, account numbers, shipping details, or PDF snippets and copying text straight out of the image.
+- Marking up UI bugs with boxes, arrows, and short notes, then pressing `Ctrl + C` to paste directly into Slack, Teams, WeChat, or Feishu.
+- Pinning a reference chart or verification code on screen while typing in another window.
+
+---
+
+### 2. Instant GIF to Clipboard (`Alt + 3`)
+
+Select any area on screen to record a short GIF; when you stop, it is written directly to the clipboard so you can paste without hunting for files.
+
+![Instant GIF to Clipboard](docs/images/feature-gif.png)
+
+- **Stop & Paste**: Copies both file (`CF_HDROP`) and image formats to the clipboard so `Ctrl + V` works directly in chat apps, browsers, and issue trackers.
+- **Clean Capture**: The dashed recording border excludes itself from capture (`WDA_EXCLUDEFROMCAPTURE`); cursor and click ripples are optional.
+- **Size Safety**: Built-in pure C dirty-rectangle GIF encoder enforces a configurable file size cap (default `25 MB`, adjustable from `5` to `100 MB` in Settings) and rotates temporary clips automatically.
+
+**Common use cases**:
+- Recording a 5–10 second bug reproduction clip and pasting it straight into a GitHub issue or team chat.
+- Showing a quick UI workflow or animation without recording a full video and converting it manually.
+
+---
+
+### 3. Live Region PiP (`Alt + 2`)
+
+Pin a live region of any window on top of your desktop. Even when other fullscreen applications cover the source window, the pinned region continues updating smoothly.
+
+![Live PiP Window](docs/images/feature-pip.png)
+
+- **Low-Overhead Hardware Projection**: Powered by the Windows DWM Thumbnail API with near-zero CPU usage.
+- **Flexible Controls**: Scroll wheel to resize, `Ctrl + wheel` to adjust opacity, optional click-through mode (restorable from the tray menu), and double-click to bring the source window to the front.
+- **Note**: Live PiP tracks a target **window**, not a hidden background browser tab. To keep a browser page or video updating underneath other apps, drag that tab into its own window (without minimizing it).
+
+**Common use cases**:
+- Watching a terminal build log, model training output, or download progress bar in the corner while working fullscreen.
+- Cropping a live dashboard metric, stock ticker, or countdown timer without the surrounding browser chrome.
+- Pinning a shared meeting slide or tutorial section while taking notes or coding.
+
+---
+
+## Download & Getting Started
+
+### Option 1: Portable Release (Recommended)
+
+Download a portable archive from the [Releases](https://github.com/YH10086/LivePin/releases) page, extract it anywhere, and run `LivePin.exe` — no installer required:
+
+- `LivePin-vX.Y.Z-win64-full-ocr.zip` (~18 MB): Bundles `PP-OCRv4` offline models and `onnxruntime.dll` for high-accuracy offline OCR out of the box.
+- `LivePin-vX.Y.Z-win64-portable.zip` (~240 KB): Main executable only; uses Windows built-in Offline OCR by default. To add `PP-OCRv4` later, run the included script once:
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\tools\download_ocr_models.ps1
+  ```
+
+### Default Shortcuts
+
+After launching `LivePin.exe`, it sits quietly in the system tray. Right-click the tray icon and open **Settings** to customize hotkeys, GIF FPS/size limit, launch at Windows startup, and PiP defaults — changes apply immediately.
+
+| Shortcut | Action | Description |
+| :--- | :--- | :--- |
+| `Ctrl + Shift + A` | Region Selector | Auto-snaps to visible windows; pick PiP, GIF, or Screenshot from the floating bar |
+| `Alt + 1` | Screenshot | Pin the selected region for annotation and offline text extraction |
+| `Alt + 2` | Live PiP | Pin a live region of a window on top |
+| `Alt + 3` | Record GIF | Record a region and copy the resulting GIF to the clipboard |
+| `Esc` | Cancel / Close | Exit selection, leave annotation mode, or close the active pinned window |
+
+### Data & Logs
+
+- Config: `%LOCALAPPDATA%\LivePin\config.json`
+- Offline OCR models: `%LOCALAPPDATA%\LivePin\models\` (or `models\` next to `LivePin.exe` for portable deployments)
+- Logs & crash dumps: `%LOCALAPPDATA%\LivePin\logs\` and `%LOCALAPPDATA%\LivePin\crashes\`
+
+---
+
+## Building from Source (Developers)
+
+Requirements: Windows 10/11 x64, CMake 3.24+, MinGW-w64 GCC (C11 / C++17).
+
+```powershell
+# Build Debug & Release (zero-warning gate) and run all 14 CTest suites
+powershell -ExecutionPolicy Bypass -File .\tools\build.ps1 -Config All
+
+# Create portable ZIP (output in dist\)
+powershell -ExecutionPolicy Bypass -File .\tools\package.ps1 -Version 1.3.1
+
+# Create full offline ZIP with bundled PP-OCRv4 models
+powershell -ExecutionPolicy Bypass -File .\tools\package.ps1 -Version 1.3.1 -IncludeOcrModels
+```
+
+See [CHANGELOG.md](CHANGELOG.md) for the full release history.
