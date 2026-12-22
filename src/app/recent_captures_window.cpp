@@ -50,6 +50,9 @@ void RecentCapturesWindow::ReleaseThemeResources() noexcept {
     title_font_.Reset();
     small_font_.Reset();
     buttons_.clear();
+    thumbs_.clear();
+    hover_thumb_id_ = 0;
+    preview_capture_id_ = 0;
 }
 
 Status RecentCapturesWindow::EnsureWindowClassRegistered(HINSTANCE hinstance) noexcept {
@@ -91,6 +94,8 @@ Status RecentCapturesWindow::Show(
     hinstance_ = hinstance;
     scroll_y_ = 0;
     hover_btn_idx_ = -1;
+    hover_thumb_id_ = 0;
+    preview_capture_id_ = 0;
 
     const auto monitors = EnumerateDisplayMonitors();
     POINT cur{};
@@ -143,6 +148,9 @@ Status RecentCapturesWindow::Show(
 
 void RecentCapturesWindow::Refresh() noexcept {
     if (!IsOpen()) return;
+    if (preview_capture_id_ != 0 && (store_ == nullptr || store_->FindById(preview_capture_id_) == nullptr)) {
+        preview_capture_id_ = 0;
+    }
     ClampScroll();
     RebuildHitButtons();
     ::InvalidateRect(hwnd_.Get(), nullptr, FALSE);
@@ -172,10 +180,40 @@ void RecentCapturesWindow::ClampScroll() noexcept {
 
 void RecentCapturesWindow::RebuildHitButtons() noexcept {
     buttons_.clear();
+    thumbs_.clear();
     if (!hwnd_.IsValid()) return;
     RECT cl{};
     ::GetClientRect(hwnd_.Get(), &cl);
     const int cw = static_cast<int>(cl.right - cl.left);
+    const int ch = static_cast<int>(cl.bottom - cl.top);
+
+    // Lightbox preview mode buttons
+    if (preview_capture_id_ != 0 && store_ != nullptr && store_->FindById(preview_capture_id_) != nullptr) {
+        buttons_.push_back(HitButton{
+            0, RecentCaptureAction::kClosePreview,
+            RECT{cw - S(104), S(12), cw - S(16), S(38)},
+            false, L"\u8FD4\u56DE\u5217\u8868"});
+
+        const int btn_w = S(76);
+        const int btn_h = S(30);
+        const int gap = S(10);
+        const int total_w = btn_w * 3 + gap * 2;
+        const int start_x = (cw - total_w) / 2;
+        const int by = ch - S(42);
+        buttons_.push_back(HitButton{
+            preview_capture_id_, RecentCaptureAction::kCopy,
+            RECT{start_x, by, start_x + btn_w, by + btn_h},
+            true, L"\u590D\u5236"});
+        buttons_.push_back(HitButton{
+            preview_capture_id_, RecentCaptureAction::kPinSticky,
+            RECT{start_x + btn_w + gap, by, start_x + btn_w * 2 + gap, by + btn_h},
+            false, L"\u7F6E\u9876"});
+        buttons_.push_back(HitButton{
+            preview_capture_id_, RecentCaptureAction::kSavePng,
+            RECT{start_x + (btn_w + gap) * 2, by, start_x + btn_w * 3 + gap * 2, by + btn_h},
+            false, L"\u4FDD\u5B58 PNG"});
+        return;
+    }
 
     // Header "清空全部" button (when non-empty)
     if (store_ != nullptr && !store_->Empty()) {
@@ -191,9 +229,12 @@ void RecentCapturesWindow::RebuildHitButtons() noexcept {
     if (store_ == nullptr || store_->Empty()) return;
 
     const int header_px = S(kHeaderH);
+    const int card_left = S(16);
     const int card_h = S(kCardH);
     const int gap = S(kCardGap);
     const int card_right = cw - S(16);
+    const int thumb_w = S(124);
+    const int thumb_h = S(68);
     const int btn_w = S(54);
     const int btn_h = S(26);
     const int btn_gap = S(6);
@@ -201,6 +242,10 @@ void RecentCapturesWindow::RebuildHitButtons() noexcept {
     int y = header_px + S(kListPadTop) - scroll_y_;
     for (const auto& item : store_->Items()) {
         if (y + card_h > header_px && y < static_cast<int>(cl.bottom)) {
+            const int tx = card_left + S(10);
+            const int ty = y + (card_h - thumb_h) / 2;
+            thumbs_.push_back(ThumbHit{item.id, RECT{tx, ty, tx + thumb_w, ty + thumb_h}});
+
             const int by = y + (card_h - btn_h) / 2;
             const int bx_save = card_right - S(12) - btn_w;
             const int bx_pin = bx_save - btn_gap - btn_w;
@@ -218,12 +263,43 @@ int RecentCapturesWindow::HitTestButton(POINT pt) const noexcept {
     const int header_px = S(kHeaderH);
     for (size_t i = 0; i < buttons_.size(); ++i) {
         const auto& b = buttons_[i];
-        if (b.action != RecentCaptureAction::kClearAll && pt.y < header_px) continue;
+        if (preview_capture_id_ == 0 && b.action != RecentCaptureAction::kClearAll && pt.y < header_px) {
+            continue;
+        }
         if (pt.x >= b.rect.left && pt.x < b.rect.right && pt.y >= b.rect.top && pt.y < b.rect.bottom) {
             return static_cast<int>(i);
         }
     }
     return -1;
+}
+
+uint32_t RecentCapturesWindow::HitTestThumb(POINT pt) const noexcept {
+    if (preview_capture_id_ != 0) return 0;
+    const int header_px = S(kHeaderH);
+    if (pt.y < header_px) return 0;
+    for (const auto& t : thumbs_) {
+        if (pt.x >= t.rect.left && pt.x < t.rect.right && pt.y >= t.rect.top && pt.y < t.rect.bottom) {
+            return t.capture_id;
+        }
+    }
+    return 0;
+}
+
+void RecentCapturesWindow::StepPreviewItem(int delta) noexcept {
+    if (preview_capture_id_ == 0 || store_ == nullptr || store_->Empty()) return;
+    const auto& items = store_->Items();
+    for (size_t i = 0; i < items.size(); ++i) {
+        if (items[i].id == preview_capture_id_) {
+            const int next = std::clamp(static_cast<int>(i) + delta, 0, static_cast<int>(items.size()) - 1);
+            if (items[static_cast<size_t>(next)].id != preview_capture_id_) {
+                preview_capture_id_ = items[static_cast<size_t>(next)].id;
+                hover_btn_idx_ = -1;
+                RebuildHitButtons();
+                ::InvalidateRect(hwnd_.Get(), nullptr, FALSE);
+            }
+            return;
+        }
+    }
 }
 
 void RecentCapturesWindow::Paint(HDC hdc) noexcept {
@@ -253,6 +329,13 @@ void RecentCapturesWindow::Paint(HDC hdc) noexcept {
 
     const int header_px = S(kHeaderH);
     ::SetBkMode(g, TRANSPARENT);
+
+    if (preview_capture_id_ != 0 && store_ != nullptr && store_->FindById(preview_capture_id_) != nullptr) {
+        PaintPreviewOverlay(g, cw, ch);
+        ::BitBlt(hdc, 0, 0, cw, ch, g, 0, 0, SRCCOPY);
+        ::SelectObject(mem_dc.Get(), old_bmp);
+        return;
+    }
 
     // 1. Scrollable list area (clipped strictly below header)
     const int save_state = ::SaveDC(g);
@@ -311,7 +394,16 @@ void RecentCapturesWindow::Paint(HDC hdc) noexcept {
                         0, 0, item.width, item.height,
                         item.bgra_pixels.data(), &bmi, DIB_RGB_COLORS, SRCCOPY);
                 }
-                ::FrameRect(g, &trc, reinterpret_cast<HBRUSH>(::GetStockObject(LTGRAY_BRUSH)));
+                if (item.id == hover_thumb_id_) {
+                    UniquePen hl_pen(::CreatePen(PS_SOLID, std::max(2, S(2)), kColAccent));
+                    HGDIOBJ old_p = ::SelectObject(g, hl_pen.Get());
+                    HGDIOBJ old_b = ::SelectObject(g, ::GetStockObject(NULL_BRUSH));
+                    ::Rectangle(g, trc.left, trc.top, trc.right, trc.bottom);
+                    ::SelectObject(g, old_b);
+                    ::SelectObject(g, old_p);
+                } else {
+                    ::FrameRect(g, &trc, reinterpret_cast<HBRUSH>(::GetStockObject(LTGRAY_BRUSH)));
+                }
 
                 // Metadata column
                 const int mx = tx + thumb_w + S(12);
@@ -405,6 +497,93 @@ void RecentCapturesWindow::Paint(HDC hdc) noexcept {
     ::SelectObject(mem_dc.Get(), old_bmp);
 }
 
+void RecentCapturesWindow::PaintPreviewOverlay(HDC g, int cw, int ch) noexcept {
+    const RecentCaptureItem* item = (store_ != nullptr) ? store_->FindById(preview_capture_id_) : nullptr;
+    if (item == nullptr) return;
+
+    // Dark slate backdrop for crisp high-contrast image inspection
+    RECT full{0, 0, cw, ch};
+    UniqueBrush dark_bg(::CreateSolidBrush(RGB(15, 23, 42)));
+    UniqueBrush bar_bg(::CreateSolidBrush(RGB(30, 41, 59)));
+    UniqueBrush accent_br(::CreateSolidBrush(kColAccent));
+    UniqueBrush accent_dark_br(::CreateSolidBrush(kColAccentDark));
+    UniqueBrush btn_idle(::CreateSolidBrush(RGB(51, 65, 85)));
+    UniqueBrush btn_hover(::CreateSolidBrush(RGB(71, 85, 105)));
+    ::FillRect(g, &full, dark_bg.Get());
+
+    // Top info band
+    const int top_h = S(50);
+    const int bot_h = S(56);
+    RECT top_rc{0, 0, cw, top_h};
+    ::FillRect(g, &top_rc, bar_bg.Get());
+    RECT bot_rc{0, ch - bot_h, cw, ch};
+    ::FillRect(g, &bot_rc, bar_bg.Get());
+
+    HGDIOBJ of = ::SelectObject(g, bold_font_.Get());
+    ::SetTextColor(g, RGB(241, 245, 249));
+    wchar_t info[128]{};
+    const std::wstring meta = Utf8ToWideLossy(item->timestamp_utf8 + " \xC2\xB7 " + item->source_tag_utf8);
+    std::swprintf(
+        info, 128, L"%d \u00D7 %d px   %ls   \uFF08\u2190/\u2192 \u5207\u6362\uFF0C\u70B9\u51FB\u7A7A\u767D\u6216 Esc \u8FD4\u56DE\uFF09",
+        static_cast<int>(item->width), static_cast<int>(item->height), meta.c_str());
+    RECT info_rc{S(16), 0, cw - S(116), top_h};
+    ::DrawTextW(g, info, -1, &info_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+    // Enlarged aspect-preserving image centered in viewport
+    const int pad = S(14);
+    const int avail_w = std::max(1, cw - pad * 2);
+    const int avail_h = std::max(1, ch - top_h - bot_h - pad * 2);
+    if (!item->bgra_pixels.empty() && item->width > 0 && item->height > 0) {
+        const double fit = std::min(
+            static_cast<double>(avail_w) / static_cast<double>(item->width),
+            static_cast<double>(avail_h) / static_cast<double>(item->height));
+        // Allow up to 2.5x zoom for small captures so details are effortless to read
+        const double scale = std::min(fit, 2.5);
+        const int dw = std::max(1, static_cast<int>(std::lround(static_cast<double>(item->width) * scale)));
+        const int dh = std::max(1, static_cast<int>(std::lround(static_cast<double>(item->height) * scale)));
+        const int dx = pad + (avail_w - dw) / 2;
+        const int dy = top_h + pad + (avail_h - dh) / 2;
+
+        BITMAPINFO bmi{};
+        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth = item->width;
+        bmi.bmiHeader.biHeight = -item->height;
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+        ::SetStretchBltMode(g, HALFTONE);
+        ::SetBrushOrgEx(g, 0, 0, nullptr);
+        ::StretchDIBits(
+            g, dx, dy, dw, dh,
+            0, 0, item->width, item->height,
+            item->bgra_pixels.data(), &bmi, DIB_RGB_COLORS, SRCCOPY);
+
+        RECT img_bdr{dx - 1, dy - 1, dx + dw + 1, dy + dh + 1};
+        UniqueBrush frame_br(::CreateSolidBrush(RGB(71, 85, 105)));
+        ::FrameRect(g, &img_bdr, frame_br.Get());
+    }
+
+    // Draw preview buttons (Return + Copy / Pin / Save)
+    for (size_t i = 0; i < buttons_.size(); ++i) {
+        const auto& b = buttons_[i];
+        const bool hovered = (static_cast<int>(i) == hover_btn_idx_);
+        HBRUSH bg = b.primary
+            ? (hovered ? accent_dark_br.Get() : accent_br.Get())
+            : (hovered ? btn_hover.Get() : btn_idle.Get());
+        HGDIOBJ ob = ::SelectObject(g, bg);
+        HGDIOBJ op = ::SelectObject(g, ::GetStockObject(NULL_PEN));
+        ::RoundRect(g, b.rect.left, b.rect.top, b.rect.right, b.rect.bottom, S(6), S(6));
+        ::SelectObject(g, op);
+        ::SelectObject(g, ob);
+
+        ::SelectObject(g, b.primary ? bold_font_.Get() : ui_font_.Get());
+        ::SetTextColor(g, RGB(248, 250, 252));
+        RECT tr = b.rect;
+        ::DrawTextW(g, b.label, -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+    ::SelectObject(g, of);
+}
+
 LRESULT CALLBACK RecentCapturesWindow::WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) noexcept {
     RecentCapturesWindow* self = nullptr;
     if (msg == WM_NCCREATE) {
@@ -434,8 +613,10 @@ LRESULT RecentCapturesWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, 
         case WM_MOUSEMOVE: {
             POINT pt{static_cast<int16_t>(LOWORD(lparam)), static_cast<int16_t>(HIWORD(lparam))};
             const int hit = HitTestButton(pt);
-            if (hit != hover_btn_idx_) {
+            const uint32_t thit = (hit >= 0) ? 0u : HitTestThumb(pt);
+            if (hit != hover_btn_idx_ || thit != hover_thumb_id_) {
                 hover_btn_idx_ = hit;
+                hover_thumb_id_ = thit;
                 ::InvalidateRect(hwnd, nullptr, FALSE);
             }
             return 0;
@@ -443,7 +624,7 @@ LRESULT RecentCapturesWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, 
 
         case WM_SETCURSOR:
             if (LOWORD(lparam) == HTCLIENT) {
-                ::SetCursor(::LoadCursorW(nullptr, (hover_btn_idx_ >= 0) ? IDC_HAND : IDC_ARROW));
+                ::SetCursor(::LoadCursorW(nullptr, (hover_btn_idx_ >= 0 || hover_thumb_id_ != 0) ? IDC_HAND : IDC_ARROW));
                 return TRUE;
             }
             break;
@@ -454,15 +635,41 @@ LRESULT RecentCapturesWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, 
             if (hit >= 0 && static_cast<size_t>(hit) < buttons_.size()) {
                 const uint32_t cid = buttons_[static_cast<size_t>(hit)].capture_id;
                 const RecentCaptureAction act = buttons_[static_cast<size_t>(hit)].action;
+                if (act == RecentCaptureAction::kClosePreview) {
+                    preview_capture_id_ = 0;
+                    hover_btn_idx_ = -1;
+                    Refresh();
+                    return 0;
+                }
                 if (on_action_) {
                     on_action_(cid, act);
                 }
+                Refresh();
+                return 0;
+            }
+            if (preview_capture_id_ != 0) {
+                // Clicking anywhere on preview image/backdrop returns cleanly to the list
+                preview_capture_id_ = 0;
+                hover_btn_idx_ = -1;
+                Refresh();
+                return 0;
+            }
+            const uint32_t thit = HitTestThumb(pt);
+            if (thit != 0) {
+                preview_capture_id_ = thit;
+                hover_btn_idx_ = -1;
+                hover_thumb_id_ = 0;
                 Refresh();
             }
             return 0;
         }
 
         case WM_MOUSEWHEEL: {
+            if (preview_capture_id_ != 0) {
+                const int delta = GET_WHEEL_DELTA_WPARAM(wparam);
+                StepPreviewItem(delta > 0 ? -1 : 1);
+                return 0;
+            }
             const int delta = GET_WHEEL_DELTA_WPARAM(wparam);
             const int step = S(48);
             scroll_y_ -= (delta / WHEEL_DELTA) * step;
@@ -474,7 +681,21 @@ LRESULT RecentCapturesWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, 
 
         case WM_KEYDOWN:
             if (wparam == VK_ESCAPE) {
+                if (preview_capture_id_ != 0) {
+                    preview_capture_id_ = 0;
+                    hover_btn_idx_ = -1;
+                    Refresh();
+                    return 0;
+                }
                 ::DestroyWindow(hwnd);
+                return 0;
+            }
+            if (preview_capture_id_ != 0 && (wparam == VK_LEFT || wparam == VK_UP)) {
+                StepPreviewItem(-1);
+                return 0;
+            }
+            if (preview_capture_id_ != 0 && (wparam == VK_RIGHT || wparam == VK_DOWN)) {
+                StepPreviewItem(1);
                 return 0;
             }
             break;
