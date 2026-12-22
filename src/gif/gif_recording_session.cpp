@@ -77,6 +77,10 @@ Status GifRecordingSession::Start(
     region_ = region;
     config_ = config;
     config_.target_fps = std::clamp(config_.target_fps, 5, 30);
+    config_.max_file_size_mb = std::clamp(config_.max_file_size_mb, 1, 200);
+    max_output_bytes_ = (max_output_bytes_override_ > 0)
+        ? max_output_bytes_override_
+        : (static_cast<uint64_t>(config_.max_file_size_mb) * 1024u * 1024u);
     output_path_ = output_path;
     notify_hwnd_ = notify_hwnd;
     completion_msg_ = completion_msg;
@@ -107,6 +111,8 @@ Status GifRecordingSession::Start(
     frames_dropped_.store(0, std::memory_order_relaxed);
     last_timestamp_ms_.store(0, std::memory_order_relaxed);
     stop_request_ms_.store(0, std::memory_order_relaxed);
+    size_limit_hit_.store(false, std::memory_order_relaxed);
+    duration_limit_hit_.store(false, std::memory_order_relaxed);
 
     ::QueryPerformanceFrequency(&qpc_freq_);
     ::QueryPerformanceCounter(&qpc_start_);
@@ -239,6 +245,7 @@ void GifRecordingSession::RunCapture() noexcept {
     while (!stop_requested_.load(std::memory_order_acquire)) {
         const uint32_t ts_ms = NowMs();
         if (ts_ms >= kMaxDurationMs) {
+            duration_limit_hit_.store(true, std::memory_order_release);
             uint32_t expected = 0;
             (void)stop_request_ms_.compare_exchange_strong(expected, ts_ms, std::memory_order_acq_rel);
             stop_requested_.store(true, std::memory_order_release);
@@ -318,6 +325,16 @@ void GifRecordingSession::RunEncode() noexcept {
         if (slot != nullptr) {
             if (enc != nullptr) {
                 (void)gif_encoder_add_frame(enc, slot->pixels.data(), stride, slot->timestamp_ms);
+                gif_encoder_stats cur_st{};
+                gif_encoder_get_stats(enc, &cur_st);
+                if (max_output_bytes_ > 0 && cur_st.output_bytes >= max_output_bytes_) {
+                    size_limit_hit_.store(true, std::memory_order_release);
+                    uint32_t expected = 0;
+                    (void)stop_request_ms_.compare_exchange_strong(expected, NowMs(), std::memory_order_acq_rel);
+                    stop_requested_.store(true, std::memory_order_release);
+                    ring_.EndRead();
+                    break;
+                }
             }
             ring_.EndRead();
             continue;
@@ -344,6 +361,8 @@ void GifRecordingSession::RunEncode() noexcept {
         result_.frames_merged = st.frames_merged;
         result_.frames_dropped = frames_dropped_.load(std::memory_order_relaxed);
         result_.duration_s = static_cast<double>(st.total_delay_cs) / 100.0;
+        result_.stopped_by_size_limit = size_limit_hit_.load(std::memory_order_acquire);
+        result_.stopped_by_duration_limit = duration_limit_hit_.load(std::memory_order_acquire);
         result_.backend = backend_;
 
         if (fin == GIF_OK && st.frames_written > 0 && gif_ptr != nullptr && gif_size > 0) {

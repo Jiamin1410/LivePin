@@ -175,13 +175,32 @@ void GifRecorderController::OnRecordingFinished() {
     }
 
     const std::wstring size_str = FormatByteSizeShort(static_cast<uint64_t>(res.gif_bytes.size()));
-    wchar_t toast[128]{};
-    std::swprintf(
-        toast, sizeof(toast) / sizeof(toast[0]),
-        L"\u2713 GIF \u5DF2\u5B58\u5165\u526A\u8D34\u677F (%ls \u00B7 %.1fs)",
-        size_str.c_str(),
-        res.duration_s);
-    hud_.ShowCompletion(toast, true, 1800);
+    wchar_t toast[160]{};
+    UINT visible_ms = 1800;
+    if (res.stopped_by_size_limit) {
+        LIVEPIN_LOG_INFO("GIF", "Auto-stopped by max file size circuit breaker (%zu bytes)", res.gif_bytes.size());
+        std::swprintf(
+            toast, sizeof(toast) / sizeof(toast[0]),
+            L"\u2713 \u5DF2\u8FBE\u4F53\u79EF\u4E0A\u9650\uFF0CGIF \u5DF2\u5B58\u526A\u8D34\u677F (%ls \u00B7 %.1fs)",
+            size_str.c_str(),
+            res.duration_s);
+        visible_ms = 2600;
+    } else if (res.stopped_by_duration_limit) {
+        LIVEPIN_LOG_INFO("GIF", "Auto-stopped by max recording duration limit (%.1fs)", res.duration_s);
+        std::swprintf(
+            toast, sizeof(toast) / sizeof(toast[0]),
+            L"\u2713 \u5DF2\u8FBE\u65F6\u957F\u4E0A\u9650\uFF0CGIF \u5DF2\u5B58\u526A\u8D34\u677F (%ls \u00B7 %.1fs)",
+            size_str.c_str(),
+            res.duration_s);
+        visible_ms = 2600;
+    } else {
+        std::swprintf(
+            toast, sizeof(toast) / sizeof(toast[0]),
+            L"\u2713 GIF \u5DF2\u5B58\u5165\u526A\u8D34\u677F (%ls \u00B7 %.1fs)",
+            size_str.c_str(),
+            res.duration_s);
+    }
+    hud_.ShowCompletion(toast, true, visible_ms);
 }
 
 }  // namespace livepin

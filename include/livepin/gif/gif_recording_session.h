@@ -39,6 +39,8 @@ struct GifRecordingResult {
     uint32_t frames_merged = 0;
     uint32_t frames_dropped = 0;
     double finalize_ms = 0.0;  // stop request -> file written
+    bool stopped_by_size_limit = false;
+    bool stopped_by_duration_limit = false;
     CaptureBackend backend = CaptureBackend::kGdiBitBlt;
 };
 
@@ -63,6 +65,8 @@ public:
 
     void RequestStop() noexcept;   // keep frames, produce GIF
     void Cancel() noexcept;        // discard everything, no file
+    // Optional test hook to lower the byte circuit breaker without generating a 25 MB file.
+    void SetMaxOutputBytesOverride(uint64_t bytes) noexcept { max_output_bytes_override_ = bytes; }
     // Joins worker threads (blocking) and returns the result. Call after completion_msg.
     GifRecordingResult TakeResult() noexcept;
 
@@ -100,6 +104,10 @@ private:
     std::atomic<uint32_t> frames_dropped_{0};
     std::atomic<uint32_t> last_timestamp_ms_{0};
     std::atomic<uint32_t> stop_request_ms_{0};
+    std::atomic<bool> size_limit_hit_{false};
+    std::atomic<bool> duration_limit_hit_{false};
+    uint64_t max_output_bytes_ = 25u * 1024u * 1024u;
+    uint64_t max_output_bytes_override_ = 0;
     bool active_ = false;
     GifRecordingResult result_;
 };

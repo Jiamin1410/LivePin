@@ -195,6 +195,9 @@ Result<AppConfig> ParseAppConfigJson(std::string_view json_text) {
         if (const auto* v = gif->Find("max_cached_clips")) {
             cfg.gif.max_cached_clips = std::clamp(static_cast<int32_t>(v->AsInt64(20)), 1, 200);
         }
+        if (const auto* v = gif->Find("max_file_size_mb")) {
+            cfg.gif.max_file_size_mb = std::clamp(static_cast<int32_t>(v->AsInt64(25)), 1, 200);
+        }
     }
 
     if (const auto* tr = root.Find("translation"); tr != nullptr && tr->IsObject()) {
@@ -233,6 +236,7 @@ std::string SerializeAppConfigJson(const AppConfig& config) {
     gif.Set("draw_cursor", JsonValue::Bool(config.gif.draw_cursor));
     gif.Set("draw_click_ripple", JsonValue::Bool(config.gif.draw_click_ripple));
     gif.Set("max_cached_clips", JsonValue::Int(config.gif.max_cached_clips));
+    gif.Set("max_file_size_mb", JsonValue::Int(config.gif.max_file_size_mb));
     root.Set("gif", std::move(gif));
 
     JsonValue tr = JsonValue::MakeObject();

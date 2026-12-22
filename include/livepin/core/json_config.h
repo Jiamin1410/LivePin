@@ -113,6 +113,7 @@ struct GifConfig {
     bool draw_cursor = true;
     bool draw_click_ripple = true;
     int32_t max_cached_clips = 20;
+    int32_t max_file_size_mb = 25;
 };
 
 struct TranslationConfig {
