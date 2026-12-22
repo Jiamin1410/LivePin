@@ -24,12 +24,17 @@
 #ifndef DWMWA_BORDER_COLOR
 #define DWMWA_BORDER_COLOR 34
 #endif
+#ifndef PW_RENDERFULLCONTENT
+#define PW_RENDERFULLCONTENT 0x00000002
+#endif
 
 namespace livepin {
 namespace {
 
 constexpr wchar_t kPipWindowClass[] = L"LivePin.LivePipWindow.v1";
 constexpr UINT_PTR kFallbackCaptureTimerId = 0x5201;
+constexpr UINT_PTR kWatchTimerId = 0x5202;
+constexpr UINT_PTR kPulseTimerId = 0x5203;
 
 PhysicalRect QueryWindowScreenRect(HWND hwnd) noexcept {
     RECT rc{};
@@ -65,18 +70,68 @@ Status LivePipWindow::EnsureWindowClassRegistered(HINSTANCE hinstance) noexcept 
 }
 
 bool LivePipWindow::WantNoRedirectionSurface() const noexcept {
-    // Active, non-click-through DWM Thumbnail windows use WS_EX_NOREDIRECTIONBITMAP:
+    // Active, non-click-through, non-frozen DWM Thumbnail windows use WS_EX_NOREDIRECTIONBITMAP:
     // 0 bytes of GDI redirection surface (even at 4x / 5220x3580 zoom), 0.00ms WM_PAINT,
-    // native GPU teal border (DWMWA_BORDER_COLOR), and native GPU thumbnail opacity.
+    // native GPU border (DWMWA_BORDER_COLOR), and native GPU thumbnail opacity.
     return mode_ == PipProjectionMode::kDwmWindowThumbnail &&
            source_state_ == PipSourceState::kActive &&
-           !click_through_;
+           !click_through_ &&
+           !frozen_;
+}
+
+bool LivePipWindow::UseLayeredAtomicSurface() const noexcept {
+    return (mode_ == PipProjectionMode::kFixedScreenCapture) || frozen_;
+}
+
+int32_t LivePipWindow::EffectiveOpacityPercent() const noexcept {
+    return (hover_reveal_ && pointer_inside_) ? 100 : opacity_percent_;
+}
+
+COLORREF LivePipWindow::CurrentBorderColor() const noexcept {
+    if (pulse_steps_remaining_ > 0 && pulse_highlight_on_) {
+        return RGB(245, 158, 11);  // High-contrast Amber alert flash
+    }
+    if (frozen_) {
+        return RGB(245, 158, 11);  // Amber border indicates paused/frozen frame
+    }
+    if (source_state_ == PipSourceState::kSourceMinimized) {
+        return RGB(245, 158, 11);
+    }
+    if (source_state_ == PipSourceState::kSourceClosed) {
+        return RGB(100, 116, 139);
+    }
+    if (watch_detector_.Mode() != PipWatchMode::kOff) {
+        return RGB(16, 185, 129);  // Subtle Emerald accent while Smart Watch is active
+    }
+    return RGB(59, 130, 246);      // Restrained Azure Blue #3B82F6
+}
+
+void LivePipWindow::UpdateNativeBorderColor() noexcept {
+    if (!hwnd_.IsValid()) return;
+    if (using_no_redirection_) {
+        const COLORREF border_rgb = CurrentBorderColor();
+        ::DwmSetWindowAttribute(hwnd_.Get(), DWMWA_BORDER_COLOR, &border_rgb, sizeof(border_rgb));
+    } else if (UseLayeredAtomicSurface()) {
+        PresentFallbackAtomic(QueryWindowScreenRect(hwnd_.Get()));
+    } else {
+        ::InvalidateRect(hwnd_.Get(), nullptr, FALSE);
+    }
 }
 
 Status LivePipWindow::CreateHostWindow(const PhysicalRect& bounds, bool use_no_redirection) noexcept {
-    if (hwnd_.IsValid() && timer_armed_) {
-        ::KillTimer(hwnd_.Get(), kFallbackCaptureTimerId);
-        timer_armed_ = false;
+    if (hwnd_.IsValid()) {
+        if (timer_armed_) {
+            ::KillTimer(hwnd_.Get(), kFallbackCaptureTimerId);
+            timer_armed_ = false;
+        }
+        if (watch_timer_armed_) {
+            ::KillTimer(hwnd_.Get(), kWatchTimerId);
+            watch_timer_armed_ = false;
+        }
+        if (pulse_timer_armed_) {
+            ::KillTimer(hwnd_.Get(), kPulseTimerId);
+            pulse_timer_armed_ = false;
+        }
     }
     // Always release DWM thumbnail handle BEFORE destroying destination HWND.
     dwm_thumbnail_.Reset();
@@ -103,7 +158,7 @@ Status LivePipWindow::CreateHostWindow(const PhysicalRect& bounds, bool use_no_r
     if (use_no_redirection) {
         const DWORD ncrp = DWMNCRP_ENABLED;
         ::DwmSetWindowAttribute(new_hwnd, DWMWA_NCRENDERING_POLICY, &ncrp, sizeof(ncrp));
-        const COLORREF border_rgb = RGB(59, 130, 246);
+        const COLORREF border_rgb = CurrentBorderColor();
         ::DwmSetWindowAttribute(new_hwnd, DWMWA_BORDER_COLOR, &border_rgb, sizeof(border_rgb));
         const DWORD corner_pref = 1;  // DWMWCP_DONOTROUND
         ::DwmSetWindowAttribute(new_hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner_pref, sizeof(corner_pref));
@@ -135,7 +190,9 @@ bool LivePipWindow::EnsureSurfaceMatchesState() noexcept {
     if (!CreateHostWindow(cur, want_nr).ok()) {
         return false;
     }
-    if (mode_ == PipProjectionMode::kDwmWindowThumbnail) {
+    if (frozen_) {
+        ActivateFallbackSurface(cur);
+    } else if (mode_ == PipProjectionMode::kDwmWindowThumbnail) {
         if (source_hwnd_ != nullptr && ::IsWindow(source_hwnd_)) {
             (void)InitializeDwmProjection();
         }
@@ -144,10 +201,13 @@ bool LivePipWindow::EnsureSurfaceMatchesState() noexcept {
             ::SetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE, ex | WS_EX_TRANSPARENT | WS_EX_LAYERED);
         }
         ApplyWindowAlpha();
-        ::ShowWindow(hwnd_.Get(), SW_SHOWNOACTIVATE);
+        if (!hidden_by_boss_key_) {
+            ::ShowWindow(hwnd_.Get(), SW_SHOWNOACTIVATE);
+        }
         if (!using_no_redirection_) {
             ::InvalidateRect(hwnd_.Get(), nullptr, FALSE);
         }
+        StartOrStopWatchTimer();
     } else {
         ActivateFallbackSurface(cur);
     }
@@ -177,6 +237,15 @@ Status LivePipWindow::Create(
     fixed_screen_source_rect_ = options.selection.selection_rect;
     scale_ = 1.0f;
     click_through_ = false;
+    frozen_ = false;
+    hover_reveal_ = false;
+    pointer_inside_ = false;
+    hidden_by_boss_key_ = false;
+    watch_detector_.Configure(PipWatchMode::kOff);
+    watch_prev_pixels_.clear();
+    watch_prev_size_ = PhysicalSize{};
+    pulse_steps_remaining_ = 0;
+    pulse_highlight_on_ = false;
 
     source_hwnd_ = reinterpret_cast<HWND>(static_cast<uintptr_t>(options.selection.target_window_id));
     if (source_hwnd_ != nullptr && !::IsWindow(source_hwnd_)) {
@@ -237,11 +306,34 @@ Status LivePipWindow::Create(
 }
 
 void LivePipWindow::Destroy() noexcept {
-    if (hwnd_.IsValid() && timer_armed_) {
-        ::KillTimer(hwnd_.Get(), kFallbackCaptureTimerId);
-        timer_armed_ = false;
+    if (hwnd_.IsValid()) {
+        if (timer_armed_) {
+            ::KillTimer(hwnd_.Get(), kFallbackCaptureTimerId);
+            timer_armed_ = false;
+        }
+        if (watch_timer_armed_) {
+            ::KillTimer(hwnd_.Get(), kWatchTimerId);
+            watch_timer_armed_ = false;
+        }
+        if (pulse_timer_armed_) {
+            ::KillTimer(hwnd_.Get(), kPulseTimerId);
+            pulse_timer_armed_ = false;
+        }
     }
     dwm_thumbnail_.Reset();
+    frozen_bmp_.Reset();
+    frozen_dc_.Reset();
+    frozen_pixels_.clear();
+    frozen_size_ = PhysicalSize{};
+    frozen_ = false;
+    watch_detector_.Configure(PipWatchMode::kOff);
+    watch_prev_pixels_.clear();
+    watch_prev_size_ = PhysicalSize{};
+    pulse_steps_remaining_ = 0;
+    pulse_highlight_on_ = false;
+    hover_reveal_ = false;
+    pointer_inside_ = false;
+    hidden_by_boss_key_ = false;
     fallback_bmp_.Reset();
     fallback_dc_.Reset();
     fallback_pixels_ = nullptr;
@@ -291,7 +383,7 @@ void LivePipWindow::SyncDwmThumbnailToClientSize(int32_t cw, int32_t ch) noexcep
     }
     if (const auto src_sz = dwm_thumbnail_.QuerySourceSize(); src_sz.ok()) {
         const PhysicalRect src_crop = ResolveDwmSourceRectFromNormalized(normalized_crop_, src_sz.value());
-        const uint8_t alpha = using_no_redirection_ ? OpacityPercentToAlphaByte(opacity_percent_) : 255;
+        const uint8_t alpha = using_no_redirection_ ? OpacityPercentToAlphaByte(EffectiveOpacityPercent()) : 255;
         (void)dwm_thumbnail_.UpdateRegion(src_crop, dst_rect, alpha, true);
     }
 }
@@ -329,7 +421,7 @@ void LivePipWindow::ResizeDwmWindowSmooth(
             sync.has_thumb_update = true;
         } else if (const auto src_sz = dwm_thumbnail_.QuerySourceSize(); src_sz.ok()) {
             sync.src_crop = ResolveDwmSourceRectFromNormalized(normalized_crop_, src_sz.value());
-            sync.opacity = using_no_redirection_ ? OpacityPercentToAlphaByte(opacity_percent_) : 255;
+            sync.opacity = using_no_redirection_ ? OpacityPercentToAlphaByte(EffectiveOpacityPercent()) : 255;
             sync.visible = true;
             sync.has_thumb_update = true;
         }
@@ -384,8 +476,9 @@ void LivePipWindow::ApplyWindowAlpha() noexcept {
     if (!hwnd_.IsValid()) {
         return;
     }
-    const uint8_t alpha = OpacityPercentToAlphaByte(opacity_percent_);
-    if (mode_ == PipProjectionMode::kFixedScreenCapture) {
+    const int32_t eff_opacity = EffectiveOpacityPercent();
+    const uint8_t alpha = OpacityPercentToAlphaByte(eff_opacity);
+    if (UseLayeredAtomicSurface()) {
         BLENDFUNCTION bf{AC_SRC_OVER, 0, alpha, 0};
         ::UpdateLayeredWindow(hwnd_.Get(), nullptr, nullptr, nullptr, nullptr, nullptr, 0, &bf, ULW_ALPHA);
         return;
@@ -397,7 +490,7 @@ void LivePipWindow::ApplyWindowAlpha() noexcept {
     }
 
     LONG_PTR ex = ::GetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE);
-    const bool need_layered = (opacity_percent_ < 100) || click_through_;
+    const bool need_layered = (eff_opacity < 100) || click_through_;
     const bool has_layered = (ex & WS_EX_LAYERED) != 0;
     if (need_layered) {
         if (!has_layered) {
@@ -486,6 +579,255 @@ PhysicalRect LivePipWindow::CurrentMonitorWorkArea() const noexcept {
     const PhysicalRect cur = QueryWindowScreenRect(hwnd_.Get());
     const int idx = FindMonitorIndexForRect(cur, monitors.data(), monitors.size());
     return (idx >= 0) ? monitors[static_cast<size_t>(idx)].work_area : monitors[0].work_area;
+}
+
+bool LivePipWindow::CaptureCurrentFrameBgra(PipFrameSnapshot* out_snapshot, bool allow_screen_fallback) const noexcept {
+    if (out_snapshot == nullptr || !hwnd_.IsValid()) return false;
+    *out_snapshot = PipFrameSnapshot{};
+    out_snapshot->screen_rect = QueryWindowScreenRect(hwnd_.Get());
+
+    // 1. If already frozen, return exact frozen 1:1 buffer immediately.
+    if (frozen_ && !frozen_pixels_.empty() && frozen_size_.width > 0 && frozen_size_.height > 0) {
+        out_snapshot->width = frozen_size_.width;
+        out_snapshot->height = frozen_size_.height;
+        out_snapshot->bgra_pixels = frozen_pixels_;
+        return true;
+    }
+
+    // 2. Fixed screen capture mode: reuse already-sampled 1:1 fallback pixels.
+    if (mode_ == PipProjectionMode::kFixedScreenCapture &&
+        fallback_pixels_ != nullptr &&
+        fallback_bmp_size_.width > 0 && fallback_bmp_size_.height > 0) {
+        const size_t total = static_cast<size_t>(fallback_bmp_size_.width) *
+                             static_cast<size_t>(fallback_bmp_size_.height) * 4u;
+        out_snapshot->width = fallback_bmp_size_.width;
+        out_snapshot->height = fallback_bmp_size_.height;
+        out_snapshot->bgra_pixels.resize(total);
+        std::memcpy(out_snapshot->bgra_pixels.data(), fallback_pixels_, total);
+        for (size_t i = 3; i < total; i += 4u) out_snapshot->bgra_pixels[i] = 255u;
+        return true;
+    }
+
+    // 3. DWM window thumbnail mode: use PrintWindow(PW_RENDERFULLCONTENT) on source_hwnd_
+    // so occluded windows still produce crisp 1:1 native-resolution crops!
+    if (source_hwnd_ != nullptr && ::IsWindow(source_hwnd_) && !::IsIconic(source_hwnd_)) {
+        const PhysicalRect full_rc = QueryWindowScreenRect(source_hwnd_);
+        if (full_rc.width > 0 && full_rc.height > 0) {
+            ScopedWindowDc screen_dc(nullptr);
+            UniqueMemoryDc mem_dc(::CreateCompatibleDC(screen_dc.Get()));
+            BITMAPINFO bmi{};
+            bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+            bmi.bmiHeader.biWidth = full_rc.width;
+            bmi.bmiHeader.biHeight = -full_rc.height;
+            bmi.bmiHeader.biPlanes = 1;
+            bmi.bmiHeader.biBitCount = 32;
+            bmi.bmiHeader.biCompression = BI_RGB;
+            void* raw_bits = nullptr;
+            UniqueBitmap dib(::CreateDIBSection(screen_dc.Get(), &bmi, DIB_RGB_COLORS, &raw_bits, nullptr, 0));
+            if (mem_dc.IsValid() && dib.IsValid() && raw_bits != nullptr) {
+                HGDIOBJ old_bmp = ::SelectObject(mem_dc.Get(), dib.Get());
+                const BOOL printed = ::PrintWindow(source_hwnd_, mem_dc.Get(), PW_RENDERFULLCONTENT);
+                ::SelectObject(mem_dc.Get(), old_bmp);
+                ::GdiFlush();
+                if (printed) {
+                    const PhysicalRect crop = ResolveDwmSourceRectFromNormalized(
+                        normalized_crop_, PhysicalSize{full_rc.width, full_rc.height});
+                    if (!crop.IsEmpty()) {
+                        const uint8_t* src_base = static_cast<const uint8_t*>(raw_bits);
+                        const size_t src_stride = static_cast<size_t>(full_rc.width) * 4u;
+                        const size_t dst_stride = static_cast<size_t>(crop.width) * 4u;
+                        std::vector<uint8_t> cropped(dst_stride * static_cast<size_t>(crop.height), 0u);
+                        bool has_nonzero_rgb = false;
+                        for (int32_t y = 0; y < crop.height; ++y) {
+                            const uint8_t* srow = src_base + static_cast<size_t>(crop.y + y) * src_stride +
+                                                  static_cast<size_t>(crop.x) * 4u;
+                            uint8_t* drow = cropped.data() + static_cast<size_t>(y) * dst_stride;
+                            std::memcpy(drow, srow, dst_stride);
+                            for (int32_t x = 0; x < crop.width; ++x) {
+                                if (drow[x * 4 + 0] != 0 || drow[x * 4 + 1] != 0 || drow[x * 4 + 2] != 0) {
+                                    has_nonzero_rgb = true;
+                                }
+                                drow[x * 4 + 3] = 255u;
+                            }
+                        }
+                        if (has_nonzero_rgb || !allow_screen_fallback) {
+                            out_snapshot->width = crop.width;
+                            out_snapshot->height = crop.height;
+                            out_snapshot->bgra_pixels = std::move(cropped);
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 4. Optional fallback for special DRM/protected windows: capture visible topmost PiP client area
+    if (allow_screen_fallback && !hidden_by_boss_key_) {
+        RECT cr{};
+        if (::GetClientRect(hwnd_.Get(), &cr)) {
+            const int32_t inset = using_no_redirection_ ? 0 : kBorderThicknessPx;
+            const int32_t cw = (cr.right - cr.left) - inset * 2;
+            const int32_t ch = (cr.bottom - cr.top) - inset * 2;
+            if (cw > 0 && ch > 0) {
+                POINT tl{inset, inset};
+                ::ClientToScreen(hwnd_.Get(), &tl);
+                ScopedWindowDc screen_dc(nullptr);
+                UniqueMemoryDc mem_dc(::CreateCompatibleDC(screen_dc.Get()));
+                BITMAPINFO bmi{};
+                bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                bmi.bmiHeader.biWidth = cw;
+                bmi.bmiHeader.biHeight = -ch;
+                bmi.bmiHeader.biPlanes = 1;
+                bmi.bmiHeader.biBitCount = 32;
+                bmi.bmiHeader.biCompression = BI_RGB;
+                void* raw_bits = nullptr;
+                UniqueBitmap dib(::CreateDIBSection(screen_dc.Get(), &bmi, DIB_RGB_COLORS, &raw_bits, nullptr, 0));
+                if (mem_dc.IsValid() && dib.IsValid() && raw_bits != nullptr) {
+                    HGDIOBJ old_bmp = ::SelectObject(mem_dc.Get(), dib.Get());
+                    const BOOL ok = ::BitBlt(mem_dc.Get(), 0, 0, cw, ch, screen_dc.Get(), tl.x, tl.y, SRCCOPY);
+                    ::SelectObject(mem_dc.Get(), old_bmp);
+                    ::GdiFlush();
+                    if (ok) {
+                        const size_t total = static_cast<size_t>(cw) * static_cast<size_t>(ch) * 4u;
+                        out_snapshot->width = cw;
+                        out_snapshot->height = ch;
+                        out_snapshot->bgra_pixels.resize(total);
+                        std::memcpy(out_snapshot->bgra_pixels.data(), raw_bits, total);
+                        for (size_t i = 3; i < total; i += 4u) out_snapshot->bgra_pixels[i] = 255u;
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    return false;
+}
+
+void LivePipWindow::SetFrozen(bool frozen) noexcept {
+    if (!hwnd_.IsValid() || frozen_ == frozen) return;
+
+    if (frozen) {
+        PipFrameSnapshot snap{};
+        if (!CaptureCurrentFrameBgra(&snap, true) || snap.bgra_pixels.empty()) {
+            return;
+        }
+        ScopedWindowDc sdc(nullptr);
+        if (!sdc.IsValid()) return;
+        UniqueMemoryDc fdc(::CreateCompatibleDC(sdc.Get()));
+        BITMAPINFO bmi{};
+        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth = snap.width;
+        bmi.bmiHeader.biHeight = -snap.height;
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+        void* raw = nullptr;
+        UniqueBitmap fbmp(::CreateDIBSection(sdc.Get(), &bmi, DIB_RGB_COLORS, &raw, nullptr, 0));
+        if (!fdc.IsValid() || !fbmp.IsValid() || raw == nullptr) return;
+        std::memcpy(raw, snap.bgra_pixels.data(), snap.bgra_pixels.size());
+
+        frozen_dc_ = std::move(fdc);
+        frozen_bmp_ = std::move(fbmp);
+        frozen_pixels_ = std::move(snap.bgra_pixels);
+        frozen_size_ = PhysicalSize{snap.width, snap.height};
+        frozen_ = true;
+
+        const PhysicalRect cur = QueryWindowScreenRect(hwnd_.Get());
+        if (using_no_redirection_) {
+            (void)EnsureSurfaceMatchesState();
+        } else {
+            StartOrStopFallbackTimer();
+            StartOrStopWatchTimer();
+            ActivateFallbackSurface(cur);
+        }
+    } else {
+        frozen_ = false;
+        frozen_bmp_.Reset();
+        frozen_dc_.Reset();
+        std::vector<uint8_t>().swap(frozen_pixels_);
+        frozen_size_ = PhysicalSize{};
+
+        const PhysicalRect cur = QueryWindowScreenRect(hwnd_.Get());
+        if (mode_ == PipProjectionMode::kDwmWindowThumbnail) {
+            if (WantNoRedirectionSurface() != using_no_redirection_) {
+                (void)EnsureSurfaceMatchesState();
+            } else {
+                // Re-attach DWM thumbnail and repaint non-frozen surface
+                if (source_hwnd_ != nullptr && ::IsWindow(source_hwnd_)) {
+                    (void)InitializeDwmProjection();
+                }
+                ApplyWindowAlpha();
+                UpdateNativeBorderColor();
+            }
+            StartOrStopWatchTimer();
+        } else {
+            CaptureFallbackFrame();
+            PresentFallbackAtomic(cur);
+            StartOrStopFallbackTimer();
+            StartOrStopWatchTimer();
+        }
+    }
+    if (on_state_changed_) on_state_changed_();
+}
+
+void LivePipWindow::SetHoverReveal(bool enabled) noexcept {
+    if (hover_reveal_ == enabled) return;
+    hover_reveal_ = enabled;
+    if (enabled && opacity_percent_ > 70) {
+        opacity_percent_ = 35;
+    } else if (!enabled && opacity_percent_ <= 40) {
+        opacity_percent_ = 100;
+    }
+    ApplyWindowAlpha();
+}
+
+void LivePipWindow::SetWatchMode(PipWatchMode mode) noexcept {
+    watch_detector_.Configure(mode, 0.015, 5000, 3000);
+    watch_prev_pixels_.clear();
+    watch_prev_size_ = PhysicalSize{};
+    pulse_steps_remaining_ = 0;
+    pulse_highlight_on_ = false;
+    if (hwnd_.IsValid() && pulse_timer_armed_) {
+        ::KillTimer(hwnd_.Get(), kPulseTimerId);
+        pulse_timer_armed_ = false;
+    }
+    StartOrStopWatchTimer();
+    UpdateNativeBorderColor();
+}
+
+void LivePipWindow::SetHiddenByBossKey(bool hidden) noexcept {
+    if (!hwnd_.IsValid() || hidden_by_boss_key_ == hidden) return;
+    hidden_by_boss_key_ = hidden;
+    if (hidden) {
+        pointer_inside_ = false;
+        ::ShowWindow(hwnd_.Get(), SW_HIDE);
+        StartOrStopFallbackTimer();
+        StartOrStopWatchTimer();
+    } else {
+        ::ShowWindow(hwnd_.Get(), SW_SHOWNOACTIVATE);
+        StartOrStopFallbackTimer();
+        StartOrStopWatchTimer();
+        if (mode_ == PipProjectionMode::kFixedScreenCapture && !frozen_) {
+            if (CaptureFallbackFrame()) {
+                PresentFallbackAtomic(QueryWindowScreenRect(hwnd_.Get()));
+            }
+        }
+    }
+}
+
+void LivePipWindow::CopyCurrentFrameToClipboard() noexcept {
+    PipFrameSnapshot snap{};
+    if (CaptureCurrentFrameBgra(&snap, true) && on_frame_action_) {
+        on_frame_action_(session_id_, std::move(snap), false);
+    }
+}
+
+void LivePipWindow::ConvertCurrentFrameToSticky() noexcept {
+    PipFrameSnapshot snap{};
+    if (CaptureCurrentFrameBgra(&snap, true) && on_frame_action_) {
+        on_frame_action_(session_id_, std::move(snap), true);
+    }
 }
 
 }  // namespace livepin

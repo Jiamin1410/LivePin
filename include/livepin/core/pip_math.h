@@ -57,6 +57,51 @@ PhysicalRect ComputeInitialPipWindowBounds(
     const PhysicalRect& monitor_work_area,
     int32_t border_thickness_px) noexcept;
 
+enum class PipWatchMode : uint8_t {
+    kOff = 0,
+    kAlertOnChange = 1,  // Alert when region pixels change significantly
+    kAlertOnIdle = 2     // Alert once an active region stays quiet for idle_settle_ms
+};
+
+enum class RegionWatchEvent : uint8_t {
+    kNone = 0,
+    kChanged = 1,
+    kBecameIdle = 2
+};
+
+// Fast 2x2-strided BGRA frame-change detector returning fraction [0.0, 1.0] of changed samples.
+double ComputeBgraRegionChangeRatio(
+    const uint8_t* prev_bgra,
+    const uint8_t* curr_bgra,
+    int32_t width,
+    int32_t height,
+    int32_t stride_bytes,
+    int32_t channel_delta_threshold = 18) noexcept;
+
+// Pure deterministic state machine for PiP Smart Watch ("On Change" & "On Idle/Done").
+class RegionWatchDetector {
+public:
+    void Configure(
+        PipWatchMode mode,
+        double change_ratio_threshold = 0.015,
+        uint32_t cooldown_ms = 5000,
+        uint32_t idle_settle_ms = 3000) noexcept;
+    void Reset() noexcept;
+
+    PipWatchMode Mode() const noexcept { return mode_; }
+    RegionWatchEvent OnFrameDiff(double changed_ratio, uint64_t now_ms) noexcept;
+
+private:
+    PipWatchMode mode_ = PipWatchMode::kOff;
+    double change_threshold_ = 0.015;
+    uint32_t cooldown_ms_ = 5000;
+    uint32_t idle_settle_ms_ = 3000;
+    uint64_t last_alert_ms_ = 0;
+    bool has_alerted_ = false;
+    bool saw_activity_ = false;
+    uint64_t last_activity_ms_ = 0;
+};
+
 }  // namespace livepin
 
 #endif  // LIVEPIN_CORE_PIP_MATH_H_

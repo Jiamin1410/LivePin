@@ -36,6 +36,7 @@ enum CtrlId : int {
     kEditHkSticky = 5002,
     kEditHkPip = 5003,
     kEditHkGif = 5004,
+    kEditHkToggleHide = 5005,
 
     kComboGifFps = 5010,
     kEditGifMaxMb = 5011,
@@ -290,7 +291,7 @@ Status SettingsWindow::Show(
 
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
     const DWORD ex_style = WS_EX_DLGMODALFRAME;
-    RECT rc{0, 0, S(548), S(412)};
+    RECT rc{0, 0, S(548), S(444)};
     ::AdjustWindowRectEx(&rc, style, FALSE, ex_style);
     const int win_w = rc.right - rc.left;
     const int win_h = rc.bottom - rc.top;
@@ -539,7 +540,7 @@ void SettingsWindow::BuildControls() noexcept {
         CreateCtrl(0, L"STATIC", txt, SS_LEFT | SS_CENTERIMAGE, x, y, w, 22, 0);
     };
 
-    // Card 1: Global Hotkeys (card y = 70..170) — press-to-record boxes
+    // Card 1: Global Hotkeys (card y = 70..202) — press-to-record boxes
     add_label(L"\u667A\u80FD\u6846\u9009:", 32, 102, 76);
     CreateHotkeyBox(0, 112, 100, 140, 26, kEditHkSelect);
     add_label(L"\u622A\u56FE:", 284, 102, 76);
@@ -548,34 +549,36 @@ void SettingsWindow::BuildControls() noexcept {
     CreateHotkeyBox(2, 112, 132, 140, 26, kEditHkPip);
     add_label(L"\u6781\u901F\u5F55 GIF:", 284, 134, 76);
     CreateHotkeyBox(3, 364, 132, 148, 26, kEditHkGif);
+    add_label(L"\u9690\u85CF\u7F6E\u9876\u7A97:", 32, 166, 76);
+    CreateHotkeyBox(4, 112, 164, 140, 26, kEditHkToggleHide);
 
-    // Card 2: Instant GIF (card y = 184..254)
-    add_label(L"\u5E27\u7387 (FPS):", 32, 214, 72);
-    HWND cb_fps = CreateCtrl(0, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 108, 212, 64, 140, kComboGifFps);
+    // Card 2: Instant GIF (card y = 214..284)
+    add_label(L"\u5E27\u7387 (FPS):", 32, 246, 72);
+    HWND cb_fps = CreateCtrl(0, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 108, 244, 64, 140, kComboGifFps);
     for (const wchar_t* v : {L"10", L"12", L"15", L"20", L"24"}) {
         ::SendMessageW(cb_fps, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(v));
     }
-    add_label(L"\u4F53\u79EF\u4E0A\u9650 (MB):", 184, 214, 92);
-    CreateCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_NUMBER, 280, 213, 48, 24, kEditGifMaxMb);
-    CreateCtrl(0, L"BUTTON", L"\u5F55\u5236\u5149\u6807", WS_TABSTOP | BS_AUTOCHECKBOX, 344, 214, 80, 22, kChkGifCursor);
-    CreateCtrl(0, L"BUTTON", L"\u70B9\u51FB\u6CE2\u7EB9", WS_TABSTOP | BS_AUTOCHECKBOX, 430, 214, 82, 22, kChkGifRipple);
+    add_label(L"\u4F53\u79EF\u4E0A\u9650 (MB):", 184, 246, 92);
+    CreateCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_NUMBER, 280, 245, 48, 24, kEditGifMaxMb);
+    CreateCtrl(0, L"BUTTON", L"\u5F55\u5236\u5149\u6807", WS_TABSTOP | BS_AUTOCHECKBOX, 344, 246, 80, 22, kChkGifCursor);
+    CreateCtrl(0, L"BUTTON", L"\u70B9\u51FB\u6CE2\u7EB9", WS_TABSTOP | BS_AUTOCHECKBOX, 430, 246, 82, 22, kChkGifRipple);
 
-    // Card 3: General & PiP (card y = 266..354)
-    CreateCtrl(0, L"BUTTON", L"\u968F Windows \u5F00\u673A\u81EA\u52A8\u542F\u52A8", WS_TABSTOP | BS_AUTOCHECKBOX, 32, 294, 198, 22, kChkAutostart);
-    add_label(L"\u65E5\u5FD7\u7EA7\u522B:", 284, 294, 68);
-    HWND cb_log = CreateCtrl(0, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 356, 292, 156, 140, kComboLogLevel);
+    // Card 3: General & PiP (card y = 296..388)
+    CreateCtrl(0, L"BUTTON", L"\u968F Windows \u5F00\u673A\u81EA\u52A8\u542F\u52A8", WS_TABSTOP | BS_AUTOCHECKBOX, 32, 326, 198, 22, kChkAutostart);
+    add_label(L"\u65E5\u5FD7\u7EA7\u522B:", 284, 326, 68);
+    HWND cb_log = CreateCtrl(0, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 356, 324, 156, 140, kComboLogLevel);
     for (const wchar_t* lv : {L"debug", L"info", L"warn", L"error"}) {
         ::SendMessageW(cb_log, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(lv));
     }
-    add_label(L"\u753B\u4E2D\u753B\u9ED8\u8BA4\u900F\u660E\u5EA6 (%):", 32, 322, 152);
-    CreateCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_NUMBER, 188, 321, 56, 24, kEditPipOpacity);
-    add_label(L"\u8FB9\u7F18\u5438\u9644\u9608\u503C (px):", 284, 322, 124);
-    CreateCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_NUMBER, 412, 321, 56, 24, kEditPipSnap);
+    add_label(L"\u753B\u4E2D\u753B\u9ED8\u8BA4\u900F\u660E\u5EA6 (%):", 32, 354, 152);
+    CreateCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_NUMBER, 188, 353, 56, 24, kEditPipOpacity);
+    add_label(L"\u8FB9\u7F18\u5438\u9644\u9608\u503C (px):", 284, 354, 124);
+    CreateCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_NUMBER, 412, 353, 56, 24, kEditPipSnap);
 
-    // Footer owner-drawn modern buttons (y = 368..398)
-    CreateCtrl(0, L"BUTTON", L"\u6062\u590D\u9ED8\u8BA4", WS_TABSTOP | BS_OWNERDRAW, 16, 368, 96, 30, kBtnResetDefaults);
-    CreateCtrl(0, L"BUTTON", L"\u4FDD\u5B58\u5E76\u5E94\u7528", WS_TABSTOP | BS_OWNERDRAW, 328, 368, 108, 30, kBtnSaveApply);
-    CreateCtrl(0, L"BUTTON", L"\u53D6\u6D88", WS_TABSTOP | BS_OWNERDRAW, 444, 368, 88, 30, kBtnCancel);
+    // Footer owner-drawn modern buttons (y = 400..430)
+    CreateCtrl(0, L"BUTTON", L"\u6062\u590D\u9ED8\u8BA4", WS_TABSTOP | BS_OWNERDRAW, 16, 400, 96, 30, kBtnResetDefaults);
+    CreateCtrl(0, L"BUTTON", L"\u4FDD\u5B58\u5E76\u5E94\u7528", WS_TABSTOP | BS_OWNERDRAW, 328, 400, 108, 30, kBtnSaveApply);
+    CreateCtrl(0, L"BUTTON", L"\u53D6\u6D88", WS_TABSTOP | BS_OWNERDRAW, 444, 400, 88, 30, kBtnCancel);
 }
 
 void SettingsWindow::PaintChrome(HDC hdc) noexcept {
@@ -623,14 +626,14 @@ void SettingsWindow::PaintChrome(HDC hdc) noexcept {
         ::DrawTextW(hdc, heading, -1, &hrc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     };
 
-    draw_card(70, 170, L"\u5168\u5C40\u5FEB\u6377\u952E");
+    draw_card(70, 202, L"\u5168\u5C40\u5FEB\u6377\u952E");
     ::SelectObject(hdc, ui_font_.Get());
     ::SetTextColor(hdc, kColMuted);
     RECT hk_hint_rc{S(116), S(78), S(516), S(96)};
     ::DrawTextW(hdc, L"\uFF08\u70B9\u51FB\u8F93\u5165\u6846\u540E\u76F4\u63A5\u6309\u4E0B\u7EC4\u5408\u952E\uFF0CEsc \u53D6\u6D88\uFF09", -1, &hk_hint_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-    draw_card(182, 252, L"\u6781\u901F\u5F55 GIF");
-    draw_card(264, 356, L"\u901A\u7528\u4E0E\u753B\u4E2D\u753B");
+    draw_card(214, 284, L"\u6781\u901F\u5F55 GIF");
+    draw_card(296, 388, L"\u901A\u7528\u4E0E\u753B\u4E2D\u753B");
 
     ::SelectObject(hdc, old_font);
     ::SelectObject(hdc, old_pen);
@@ -669,11 +672,12 @@ void SettingsWindow::PopulateFromConfig(const AppConfig& cfg) noexcept {
     HWND d = hwnd_.Get();
     if (d == nullptr) return;
 
-    const HotkeyBinding bindings[4] = {
+    const HotkeyBinding bindings[5] = {
         cfg.hotkeys.region_select,
         cfg.hotkeys.live_sticky,
         cfg.hotkeys.live_pip,
-        cfg.hotkeys.instant_gif
+        cfg.hotkeys.instant_gif,
+        cfg.hotkeys.toggle_hide_all
     };
     for (size_t i = 0; i < hotkey_slots_.size(); ++i) {
         hotkey_slots_[i].binding = bindings[i];
@@ -718,24 +722,27 @@ bool SettingsWindow::CollectAndValidate(AppConfig* out_cfg, std::wstring* err_ms
     if (!read_hk(kEditHkSelect, L"\u667A\u80FD\u6846\u9009", &cfg.hotkeys.region_select) ||
         !read_hk(kEditHkSticky, L"\u622A\u56FE", &cfg.hotkeys.live_sticky) ||
         !read_hk(kEditHkPip, L"\u5C40\u90E8\u753B\u4E2D\u753B", &cfg.hotkeys.live_pip) ||
-        !read_hk(kEditHkGif, L"\u6781\u901F\u5F55 GIF", &cfg.hotkeys.instant_gif)) {
+        !read_hk(kEditHkGif, L"\u6781\u901F\u5F55 GIF", &cfg.hotkeys.instant_gif) ||
+        !read_hk(kEditHkToggleHide, L"\u9690\u85CF\u7F6E\u9876\u7A97", &cfg.hotkeys.toggle_hide_all)) {
         return false;
     }
 
-    const HotkeyBinding all_hk[4] = {
+    const HotkeyBinding all_hk[5] = {
         cfg.hotkeys.region_select,
         cfg.hotkeys.live_sticky,
         cfg.hotkeys.live_pip,
-        cfg.hotkeys.instant_gif
+        cfg.hotkeys.instant_gif,
+        cfg.hotkeys.toggle_hide_all
     };
-    const wchar_t* all_names[4] = {
+    const wchar_t* all_names[5] = {
         L"\u667A\u80FD\u6846\u9009",
         L"\u622A\u56FE",
         L"\u5C40\u90E8\u753B\u4E2D\u753B",
-        L"\u6781\u901F\u5F55 GIF"
+        L"\u6781\u901F\u5F55 GIF",
+        L"\u9690\u85CF\u7F6E\u9876\u7A97"
     };
-    for (size_t i = 0; i < 4; ++i) {
-        for (size_t j = i + 1; j < 4; ++j) {
+    for (size_t i = 0; i < 5; ++i) {
+        for (size_t j = i + 1; j < 5; ++j) {
             if (all_hk[i] == all_hk[j]) {
                 if (err_msg != nullptr) {
                     *err_msg = std::wstring(all_names[i]) + L" \u4E0E " + all_names[j] +

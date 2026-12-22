@@ -64,6 +64,7 @@ public:
         CloseCallback on_close);
 
     void Destroy() noexcept;
+    void SetHiddenByBossKey(bool hidden) noexcept;
 
     uint32_t SessionId() const noexcept { return session_id_; }
     HWND Hwnd() const noexcept { return hwnd_.Get(); }

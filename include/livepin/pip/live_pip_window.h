@@ -40,12 +40,21 @@ struct PipWindowCreateOptions {
     int32_t default_opacity_percent = 100;
 };
 
+struct PipFrameSnapshot {
+    PhysicalRect screen_rect;
+    std::vector<uint8_t> bgra_pixels;  // top-down width * height * 4
+    int32_t width = 0;
+    int32_t height = 0;
+};
+
 class LivePipWindow {
 public:
     static constexpr int32_t kBorderThicknessPx = 2;
 
     using CloseRequestCallback = std::function<void(uint32_t session_id, bool close_all)>;
     using StateChangedCallback = std::function<void()>;
+    using FrameActionCallback = std::function<void(uint32_t session_id, PipFrameSnapshot snapshot, bool convert_to_sticky)>;
+    using WatchAlertCallback = std::function<void(uint32_t session_id, RegionWatchEvent event)>;
 
     LivePipWindow() = default;
     ~LivePipWindow() noexcept;
@@ -69,13 +78,27 @@ public:
     PipProjectionMode ProjectionMode() const noexcept { return mode_; }
     PipSourceState SourceState() const noexcept { return source_state_; }
     bool IsClickThrough() const noexcept { return click_through_; }
+    bool IsFrozen() const noexcept { return frozen_; }
+    bool IsHoverRevealEnabled() const noexcept { return hover_reveal_; }
+    PipWatchMode WatchMode() const noexcept { return watch_detector_.Mode(); }
+    bool IsHiddenByBossKey() const noexcept { return hidden_by_boss_key_; }
     float CurrentScale() const noexcept { return scale_; }
     int32_t OpacityPercent() const noexcept { return opacity_percent_; }
 
+    void SetFrameActionCallback(FrameActionCallback callback) { on_frame_action_ = std::move(callback); }
+    void SetWatchAlertCallback(WatchAlertCallback callback) { on_watch_alert_ = std::move(callback); }
+
     void SetClickThrough(bool enabled) noexcept;
+    void SetFrozen(bool frozen) noexcept;
+    void SetHoverReveal(bool enabled) noexcept;
+    void SetWatchMode(PipWatchMode mode) noexcept;
+    void SetHiddenByBossKey(bool hidden) noexcept;
     void SwitchProjectionMode(PipProjectionMode new_mode) noexcept;
     void ResetScaleAndOpacity() noexcept;
     void WakeSourceWindow() const noexcept;
+    bool CaptureCurrentFrameBgra(PipFrameSnapshot* out_snapshot, bool allow_screen_fallback = true) const noexcept;
+    void CopyCurrentFrameToClipboard() noexcept;
+    void ConvertCurrentFrameToSticky() noexcept;
 
     // Called by PipSessionManager WinEventHook whenever source window moves, resizes,
     // minimizes, restores, or closes (zero polling when idle!).
@@ -87,6 +110,10 @@ private:
 
     bool InitializeDwmProjection() noexcept;
     bool WantNoRedirectionSurface() const noexcept;
+    bool UseLayeredAtomicSurface() const noexcept;
+    int32_t EffectiveOpacityPercent() const noexcept;
+    COLORREF CurrentBorderColor() const noexcept;
+    void UpdateNativeBorderColor() noexcept;
     Status CreateHostWindow(const PhysicalRect& bounds, bool use_no_redirection) noexcept;
     void ActivateFallbackSurface(const PhysicalRect& bounds) noexcept;
     bool EnsureSurfaceMatchesState() noexcept;
@@ -94,6 +121,9 @@ private:
     void SyncDwmThumbnailToClientSize(int32_t cw, int32_t ch) noexcept;
     void ResizeDwmWindowSmooth(const PhysicalRect& current_bounds, const PhysicalRect& target_bounds) noexcept;
     void StartOrStopFallbackTimer() noexcept;
+    void StartOrStopWatchTimer() noexcept;
+    void RunWatchTick() noexcept;
+    void TriggerAlertBorderPulse() noexcept;
     // Returns true if captured screen region pixels changed since last frame.
     bool CaptureFallbackFrame() noexcept;
 
@@ -130,11 +160,30 @@ private:
     };
 
     bool click_through_ = false;
+    bool frozen_ = false;
+    bool hover_reveal_ = false;
+    bool pointer_inside_ = false;
+    bool hidden_by_boss_key_ = false;
     bool using_no_redirection_ = false;
     int32_t nc_delta_w_ = 0;
     int32_t nc_delta_h_ = 0;
     bool timer_armed_ = false;
+    bool watch_timer_armed_ = false;
+    bool pulse_timer_armed_ = false;
+    int pulse_steps_remaining_ = 0;
+    bool pulse_highlight_on_ = false;
     PendingDwmResizeSync pending_dwm_sync_;
+
+    // Frozen 1:1 snapshot (allocated only while frozen_ == true)
+    UniqueMemoryDc frozen_dc_;
+    UniqueBitmap frozen_bmp_;
+    std::vector<uint8_t> frozen_pixels_;
+    PhysicalSize frozen_size_;
+
+    // Region change watch state (allocated only while watch mode != kOff)
+    RegionWatchDetector watch_detector_;
+    std::vector<uint8_t> watch_prev_pixels_;
+    PhysicalSize watch_prev_size_;
 
     // Drag state
     bool dragging_ = false;
@@ -155,6 +204,8 @@ private:
 
     CloseRequestCallback on_close_request_;
     StateChangedCallback on_state_changed_;
+    FrameActionCallback on_frame_action_;
+    WatchAlertCallback on_watch_alert_;
 };
 
 }  // namespace livepin

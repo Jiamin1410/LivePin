@@ -216,6 +216,10 @@ void TrayController::UpdateStickySessionCount(size_t active_stickies) noexcept {
     active_sticky_count_ = active_stickies;
 }
 
+void TrayController::UpdatePinnedHiddenState(bool hidden) noexcept {
+    pinned_hidden_ = hidden;
+}
+
 Status TrayController::ShowBalloonNotification(std::wstring_view title, std::wstring_view info) noexcept {
     if (!icon_added_ || owner_hwnd_ == nullptr) {
         return Status::Error(ErrorCode::kInvalidArgument, "Tray icon not initialized");
@@ -263,8 +267,15 @@ void TrayController::ShowContextMenu() noexcept {
     ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kLivePip), lbl_pip.c_str());
     ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kInstantGif), lbl_gif.c_str());
 
-    if (active_pip_count_ > 0) {
+    if (active_pip_count_ > 0 || active_sticky_count_ > 0) {
         ::AppendMenuW(menu.Get(), MF_SEPARATOR, 0, nullptr);
+        const std::wstring lbl_hide = BuildMenuLabel(
+            pinned_hidden_ ? L"\u6062\u590D\u663E\u793A\u5168\u90E8\u7F6E\u9876\u7A97" : L"\u4E34\u65F6\u9690\u85CF\u5168\u90E8\u7F6E\u9876\u7A97",
+            HotkeyAction::kToggleHideAll,
+            hotkey_entries_);
+        ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kToggleHideAllPinned), lbl_hide.c_str());
+    }
+    if (active_pip_count_ > 0) {
         if (click_through_pip_count_ > 0) {
             wchar_t restore_lbl[64]{};
             std::swprintf(restore_lbl, 64, L"解除画中画鼠标穿透 (%u)", static_cast<unsigned>(click_through_pip_count_));
@@ -275,9 +286,6 @@ void TrayController::ShowContextMenu() noexcept {
         ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kCloseAllPips), close_all_lbl);
     }
     if (active_sticky_count_ > 0) {
-        if (active_pip_count_ == 0) {
-            ::AppendMenuW(menu.Get(), MF_SEPARATOR, 0, nullptr);
-        }
         wchar_t close_st_lbl[64]{};
         std::swprintf(close_st_lbl, 64, L"\u5173\u95ED\u6240\u6709\u6D3B\u8D34\u7EB8 (%u)", static_cast<unsigned>(active_sticky_count_));
         ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kCloseAllStickies), close_st_lbl);

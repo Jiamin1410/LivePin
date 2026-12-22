@@ -99,7 +99,7 @@ private:
     AppConfig initial_config_ = AppConfig::WithDefaults();
     ApplyCallback on_apply_;
     CloseCallback on_close_;
-    std::array<HotkeySlot, 4> hotkey_slots_{};
+    std::array<HotkeySlot, 5> hotkey_slots_{};
 };
 
 }  // namespace livepin

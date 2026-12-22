@@ -62,6 +62,7 @@ private:
     void OnTrayCommand(TrayCommand cmd);
     void OnSelectionCompleted(const SelectionOutcome& outcome);
     void OpenSettingsWindow();
+    void ToggleHideAllPinnedWindows();
     bool ApplyAndSaveConfiguration(const AppConfig& next_config);
     void ReloadConfiguration();
     void OpenConfigurationFolder() const noexcept;
@@ -84,6 +85,7 @@ private:
     GifRecorderController gif_recorder_;
     StickySessionManager sticky_manager_;
     SettingsWindow settings_window_;
+    bool pinned_hidden_ = false;
     bool initialized_ = false;
 };
 

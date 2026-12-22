@@ -47,8 +47,17 @@ public:
         const SelectionOutcome& selection,
         const AppConfig& app_config);
 
+    Result<uint32_t> CreateFromBgra(
+        const PhysicalRect& source_rect,
+        std::vector<uint8_t> bgra_pixels,
+        int32_t width,
+        int32_t height,
+        const AppConfig& app_config);
+
     void CloseSession(uint32_t session_id) noexcept;
     void CloseAllSessions() noexcept;
+    void SetAllWindowsHidden(bool hidden) noexcept;
+    bool AreWindowsHidden() const noexcept { return all_hidden_; }
     size_t ActiveSessionCount() const noexcept { return sessions_.size(); }
 
     bool HandleHostMessage(UINT msg, WPARAM wparam, LPARAM lparam);
@@ -63,6 +72,7 @@ private:
     std::vector<std::unique_ptr<LiveStickyWindow>> sessions_;
     uint32_t next_session_id_ = 1;
     StateChangedCallback on_state_changed_;
+    bool all_hidden_ = false;
     bool initialized_ = false;
 };
 

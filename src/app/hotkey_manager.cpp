@@ -30,6 +30,8 @@ const char* HotkeyActionToDisplayName(HotkeyAction action) noexcept {
             return "LivePiP";
         case HotkeyAction::kInstantGif:
             return "InstantGIF";
+        case HotkeyAction::kToggleHideAll:
+            return "ToggleHideAll";
     }
     return "UnknownAction";
 }
@@ -102,13 +104,14 @@ bool HotkeyManager::RegisterSingle(HotkeyAction action, const HotkeyBinding& bin
 
 bool HotkeyManager::ApplyConfig(const HotkeyConfig& config) noexcept {
     UnregisterAll();
-    entries_.reserve(4);
+    entries_.reserve(5);
 
     bool all_ok = true;
     if (!RegisterSingle(HotkeyAction::kRegionSelect, config.region_select)) all_ok = false;
     if (!RegisterSingle(HotkeyAction::kLiveSticky, config.live_sticky)) all_ok = false;
     if (!RegisterSingle(HotkeyAction::kLivePip, config.live_pip)) all_ok = false;
     if (!RegisterSingle(HotkeyAction::kInstantGif, config.instant_gif)) all_ok = false;
+    if (!RegisterSingle(HotkeyAction::kToggleHideAll, config.toggle_hide_all)) all_ok = false;
     return all_ok;
 }
 

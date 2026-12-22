@@ -139,6 +139,16 @@ void LiveStickyWindow::Destroy() noexcept {
     drawing_annotation_ = false;
 }
 
+void LiveStickyWindow::SetHiddenByBossKey(bool hidden) noexcept {
+    if (!hwnd_.IsValid()) return;
+    if (hidden) {
+        CommitInlineTextInput();
+        ::ShowWindow(hwnd_.Get(), SW_HIDE);
+    } else {
+        ::ShowWindow(hwnd_.Get(), SW_SHOWNOACTIVATE);
+    }
+}
+
 LRESULT CALLBACK LiveStickyWindow::WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) noexcept {
     LiveStickyWindow* self = nullptr;
     if (msg == WM_NCCREATE) {

@@ -144,6 +144,7 @@ AppConfig AppConfig::WithDefaults() {
     cfg.hotkeys.live_sticky = HotkeyBinding{kHotkeyModAlt, '1'};
     cfg.hotkeys.live_pip = HotkeyBinding{kHotkeyModAlt, '2'};
     cfg.hotkeys.instant_gif = HotkeyBinding{kHotkeyModAlt, '3'};
+    cfg.hotkeys.toggle_hide_all = HotkeyBinding{kHotkeyModAlt, '4'};
     return cfg;
 }
 
@@ -175,6 +176,7 @@ Result<AppConfig> ParseAppConfigJson(std::string_view json_text) {
         if (Status s = parse_hk_field("live_sticky", cfg.hotkeys.live_sticky); !s.ok()) return Result<AppConfig>::FromStatus(s);
         if (Status s = parse_hk_field("live_pip", cfg.hotkeys.live_pip); !s.ok()) return Result<AppConfig>::FromStatus(s);
         if (Status s = parse_hk_field("instant_gif", cfg.hotkeys.instant_gif); !s.ok()) return Result<AppConfig>::FromStatus(s);
+        if (Status s = parse_hk_field("toggle_hide_all", cfg.hotkeys.toggle_hide_all); !s.ok()) return Result<AppConfig>::FromStatus(s);
     }
 
     if (const auto* pip = root.Find("pip"); pip != nullptr && pip->IsObject()) {
@@ -224,6 +226,7 @@ std::string SerializeAppConfigJson(const AppConfig& config) {
     hk.Set("live_sticky", JsonValue::String(FormatHotkeyChord(config.hotkeys.live_sticky)));
     hk.Set("live_pip", JsonValue::String(FormatHotkeyChord(config.hotkeys.live_pip)));
     hk.Set("instant_gif", JsonValue::String(FormatHotkeyChord(config.hotkeys.instant_gif)));
+    hk.Set("toggle_hide_all", JsonValue::String(FormatHotkeyChord(config.hotkeys.toggle_hide_all)));
     root.Set("hotkeys", std::move(hk));
 
     JsonValue pip = JsonValue::MakeObject();

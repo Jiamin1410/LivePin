@@ -97,10 +97,11 @@ Result<HotkeyBinding> ParseHotkeyChord(std::string_view chord);
 std::string FormatHotkeyChord(const HotkeyBinding& binding);
 
 struct HotkeyConfig {
-    HotkeyBinding region_select;   // Default: Ctrl+Shift+A
-    HotkeyBinding live_sticky;     // Default: Alt+1
-    HotkeyBinding live_pip;        // Default: Alt+2
-    HotkeyBinding instant_gif;     // Default: Alt+3
+    HotkeyBinding region_select;    // Default: Ctrl+Shift+A
+    HotkeyBinding live_sticky;      // Default: Alt+1
+    HotkeyBinding live_pip;         // Default: Alt+2
+    HotkeyBinding instant_gif;      // Default: Alt+3
+    HotkeyBinding toggle_hide_all;  // Default: Alt+4
 };
 
 struct PipConfig {

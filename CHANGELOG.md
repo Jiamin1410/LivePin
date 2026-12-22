@@ -4,6 +4,18 @@ All notable changes to **Project 001 (`LivePin`)** are documented in this file.
 
 ---
 
+## [1.5.0] — 2026-12-22 (Live PiP Freeze, Instant Sticky/Copy, Anti-Occlusion & Smart Watch)
+
+### Added
+- **PiP Freeze / Resume (`P` / Context Menu)**: captures a 1:1 native frame via `PrintWindow(PW_RENDERFULLCONTENT)` (working even when the source window is occluded), switches to an amber-bordered atomic layered surface with a subtle `已冻结` badge, and releases memory / restores zero-CPU DWM projection upon resume.
+- **PiP Instant Copy (`Ctrl+C`) & Convert to Sticky (`E`)**: copy the live/frozen PiP frame directly to the clipboard or spawn an interactive `LiveStickyWindow` in-place for annotation, privacy redaction, and offline OCR.
+- **Anti-Occlusion Suite**:
+  - **Hover-to-Reveal Opacity**: optionally park PiP windows at 35% opacity and smoothly jump to 100% on mouse hover using zero-surface-recreation GPU thumbnail opacity.
+  - **Global Hide / Restore All Pinned Windows (`Alt+4`)**: hides/restores all active PiP and Sticky windows in one hotkey or tray click while pausing background timers (configurable in Settings Center).
+- **Smart Watch (Region Change & Idle Completion Alerts)**: low-overhead 1 Hz pixel-diff monitoring (`ComputeBgraRegionChangeRatio` + `RegionWatchDetector`) supporting both **Alert on Change** (serial logs, alerts, metrics) and **Alert on Idle** (build/download finished after 3s quiet), signaled via non-focus-stealing amber border pulses + tray toast.
+
+---
+
 ## [1.4.0] — 2026-12-22 (Direct Selector Copy/Save, Mosaic & Redaction Privacy Tools)
 
 ### Added

@@ -36,6 +36,8 @@ public:
     void Shutdown() noexcept;
 
     void SetStateChangedCallback(StateChangedCallback callback);
+    void SetFrameActionCallback(LivePipWindow::FrameActionCallback callback);
+    void SetWatchAlertCallback(LivePipWindow::WatchAlertCallback callback);
 
     // Spawns a new floating Live PiP window from the user's region selection.
     Result<uint32_t> CreateSession(
@@ -45,6 +47,8 @@ public:
     void CloseSession(uint32_t session_id) noexcept;
     void CloseAllSessions() noexcept;
     size_t DisableAllClickThrough() noexcept;
+    void SetAllWindowsHidden(bool hidden) noexcept;
+    bool AreWindowsHidden() const noexcept { return all_hidden_; }
 
     // Dispatches deferred session close or WinEvent source-state notifications on UI thread.
     bool HandleHostMessage(UINT msg, WPARAM wparam, LPARAM lparam);
@@ -81,6 +85,9 @@ private:
     uint32_t next_session_id_ = 1;
     std::vector<std::unique_ptr<LivePipWindow>> sessions_;
     StateChangedCallback on_state_changed_;
+    LivePipWindow::FrameActionCallback on_frame_action_;
+    LivePipWindow::WatchAlertCallback on_watch_alert_;
+    bool all_hidden_ = false;
     bool initialized_ = false;
 };
 

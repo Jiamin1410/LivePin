@@ -38,6 +38,14 @@ void PipSessionManager::SetStateChangedCallback(StateChangedCallback callback) {
     on_state_changed_ = std::move(callback);
 }
 
+void PipSessionManager::SetFrameActionCallback(LivePipWindow::FrameActionCallback callback) {
+    on_frame_action_ = std::move(callback);
+}
+
+void PipSessionManager::SetWatchAlertCallback(LivePipWindow::WatchAlertCallback callback) {
+    on_watch_alert_ = std::move(callback);
+}
+
 Result<uint32_t> PipSessionManager::CreateSession(
     const SelectionOutcome& selection,
     const PipConfig& pip_config) {
@@ -56,6 +64,12 @@ Result<uint32_t> PipSessionManager::CreateSession(
     opts.default_opacity_percent = pip_config.default_opacity_percent;
 
     auto pip_win = std::make_unique<LivePipWindow>();
+    if (on_frame_action_) {
+        pip_win->SetFrameActionCallback(on_frame_action_);
+    }
+    if (on_watch_alert_) {
+        pip_win->SetWatchAlertCallback(on_watch_alert_);
+    }
     const Status st = pip_win->Create(
         hinstance_,
         opts,
@@ -86,6 +100,10 @@ Result<uint32_t> PipSessionManager::CreateSession(
         static_cast<int>(selection.selection_rect.height));
 
     sessions_.push_back(std::move(pip_win));
+    if (all_hidden_) {
+        all_hidden_ = false;
+        SetAllWindowsHidden(false);
+    }
     InstallWinEventHooksIfNeeded();
     NotifyStateChanged();
     return Result<uint32_t>::Ok(id);
@@ -140,6 +158,13 @@ size_t PipSessionManager::DisableAllClickThrough() noexcept {
         NotifyStateChanged();
     }
     return restored;
+}
+
+void PipSessionManager::SetAllWindowsHidden(bool hidden) noexcept {
+    all_hidden_ = hidden;
+    for (auto& win : sessions_) {
+        win->SetHiddenByBossKey(hidden);
+    }
 }
 
 size_t PipSessionManager::ClickThroughSessionCount() const noexcept {

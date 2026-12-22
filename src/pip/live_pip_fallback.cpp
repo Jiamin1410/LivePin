@@ -14,7 +14,11 @@ namespace livepin {
 namespace {
 
 constexpr UINT_PTR kFallbackCaptureTimerId = 0x5201;
+constexpr UINT_PTR kWatchTimerId = 0x5202;
+constexpr UINT_PTR kPulseTimerId = 0x5203;
 constexpr UINT kFallbackFrameIntervalMs = 33;  // ~30 FPS low-overhead fallback
+constexpr UINT kWatchIntervalMs = 1000;        // 1 Hz low-CPU region change watch
+constexpr UINT kPulseIntervalMs = 240;         // Alert border flash interval
 
 }  // namespace
 
@@ -22,7 +26,7 @@ void LivePipWindow::StartOrStopFallbackTimer() noexcept {
     if (!hwnd_.IsValid()) {
         return;
     }
-    const bool want_timer = (mode_ == PipProjectionMode::kFixedScreenCapture);
+    const bool want_timer = (mode_ == PipProjectionMode::kFixedScreenCapture) && !frozen_ && !hidden_by_boss_key_;
     if (want_timer && !timer_armed_) {
         ::SetTimer(hwnd_.Get(), kFallbackCaptureTimerId, kFallbackFrameIntervalMs, nullptr);
         timer_armed_ = true;
@@ -30,6 +34,63 @@ void LivePipWindow::StartOrStopFallbackTimer() noexcept {
         ::KillTimer(hwnd_.Get(), kFallbackCaptureTimerId);
         timer_armed_ = false;
     }
+}
+
+void LivePipWindow::StartOrStopWatchTimer() noexcept {
+    if (!hwnd_.IsValid()) {
+        return;
+    }
+    const bool want_watch = (watch_detector_.Mode() != PipWatchMode::kOff) && !frozen_ && !hidden_by_boss_key_;
+    if (want_watch && !watch_timer_armed_) {
+        ::SetTimer(hwnd_.Get(), kWatchTimerId, kWatchIntervalMs, nullptr);
+        watch_timer_armed_ = true;
+    } else if (!want_watch && watch_timer_armed_) {
+        ::KillTimer(hwnd_.Get(), kWatchTimerId);
+        watch_timer_armed_ = false;
+    }
+}
+
+void LivePipWindow::TriggerAlertBorderPulse() noexcept {
+    if (!hwnd_.IsValid()) return;
+    pulse_steps_remaining_ = 6;  // 3 full Amber <-> Steady flashes
+    pulse_highlight_on_ = true;
+    UpdateNativeBorderColor();
+    if (!pulse_timer_armed_) {
+        ::SetTimer(hwnd_.Get(), kPulseTimerId, kPulseIntervalMs, nullptr);
+        pulse_timer_armed_ = true;
+    }
+}
+
+void LivePipWindow::RunWatchTick() noexcept {
+    if (watch_detector_.Mode() == PipWatchMode::kOff || frozen_ || hidden_by_boss_key_ ||
+        source_state_ != PipSourceState::kActive) {
+        return;
+    }
+    PipFrameSnapshot snap{};
+    // Disable screen fallback for watch ticks so occluded windows never false-trigger on overlapping apps
+    if (!CaptureCurrentFrameBgra(&snap, false) || snap.bgra_pixels.empty() ||
+        snap.width <= 0 || snap.height <= 0) {
+        return;
+    }
+    if (watch_prev_size_.width == snap.width &&
+        watch_prev_size_.height == snap.height &&
+        watch_prev_pixels_.size() == snap.bgra_pixels.size()) {
+        const double ratio = ComputeBgraRegionChangeRatio(
+            watch_prev_pixels_.data(),
+            snap.bgra_pixels.data(),
+            snap.width,
+            snap.height,
+            snap.width * 4);
+        const RegionWatchEvent ev = watch_detector_.OnFrameDiff(ratio, ::GetTickCount64());
+        if (ev != RegionWatchEvent::kNone) {
+            TriggerAlertBorderPulse();
+            if (on_watch_alert_) {
+                on_watch_alert_(session_id_, ev);
+            }
+        }
+    }
+    watch_prev_size_ = PhysicalSize{snap.width, snap.height};
+    watch_prev_pixels_ = std::move(snap.bgra_pixels);
 }
 
 void LivePipWindow::ActivateFallbackSurface(const PhysicalRect& bounds) noexcept {
@@ -41,11 +102,18 @@ void LivePipWindow::ActivateFallbackSurface(const PhysicalRect& bounds) noexcept
         ex |= WS_EX_TRANSPARENT;
     }
     ::SetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE, ex);
-    ::SetWindowDisplayAffinity(hwnd_.Get(), WDA_EXCLUDEFROMCAPTURE);
-    CaptureFallbackFrame();
+    if (mode_ == PipProjectionMode::kFixedScreenCapture) {
+        ::SetWindowDisplayAffinity(hwnd_.Get(), WDA_EXCLUDEFROMCAPTURE);
+        if (!frozen_) {
+            CaptureFallbackFrame();
+        }
+    }
     PresentFallbackAtomic(bounds);
-    ::ShowWindow(hwnd_.Get(), SW_SHOWNOACTIVATE);
+    if (!hidden_by_boss_key_) {
+        ::ShowWindow(hwnd_.Get(), SW_SHOWNOACTIVATE);
+    }
     StartOrStopFallbackTimer();
+    StartOrStopWatchTimer();
 }
 
 bool LivePipWindow::CaptureFallbackFrame() noexcept {
@@ -141,7 +209,7 @@ void LivePipWindow::PresentFallbackAtomic(const PhysicalRect& target_bounds) noe
     POINT pt_dst{target_bounds.x, target_bounds.y};
     SIZE sz_dst{cw, ch};
     POINT pt_src{0, 0};
-    BLENDFUNCTION bf{AC_SRC_OVER, 0, OpacityPercentToAlphaByte(opacity_percent_), 0};
+    BLENDFUNCTION bf{AC_SRC_OVER, 0, OpacityPercentToAlphaByte(EffectiveOpacityPercent()), 0};
     ::UpdateLayeredWindow(
         hwnd_.Get(),
         screen_dc.Get(),
@@ -156,12 +224,7 @@ void LivePipWindow::PresentFallbackAtomic(const PhysicalRect& target_bounds) noe
 }
 
 void LivePipWindow::PaintBorderStripsOnly(HDC hdc, int cw, int ch) const noexcept {
-    COLORREF border_rgb = RGB(20, 184, 166);
-    if (source_state_ == PipSourceState::kSourceMinimized) {
-        border_rgb = RGB(245, 158, 11);
-    } else if (source_state_ == PipSourceState::kSourceClosed) {
-        border_rgb = RGB(100, 116, 139);
-    }
+    const COLORREF border_rgb = CurrentBorderColor();
 
     UniqueBrush outer_hairline(::CreateSolidBrush(RGB(15, 23, 42)));
     RECT outer_rc{0, 0, cw, ch};
@@ -173,7 +236,7 @@ void LivePipWindow::PaintBorderStripsOnly(HDC hdc, int cw, int ch) const noexcep
 }
 
 void LivePipWindow::PaintWindow(HDC hdc) noexcept {
-    if (mode_ == PipProjectionMode::kFixedScreenCapture || using_no_redirection_) {
+    if (UseLayeredAtomicSurface() || using_no_redirection_) {
         return;
     }
     RECT rc{};
@@ -209,12 +272,7 @@ void LivePipWindow::PaintWindow(HDC hdc) noexcept {
 
 void LivePipWindow::PaintContentToDc(HDC target_dc, int cw, int ch) noexcept {
     const RECT rc{0, 0, cw, ch};
-    COLORREF border_rgb = RGB(20, 184, 166);
-    if (source_state_ == PipSourceState::kSourceMinimized) {
-        border_rgb = RGB(245, 158, 11);
-    } else if (source_state_ == PipSourceState::kSourceClosed) {
-        border_rgb = RGB(100, 116, 139);
-    }
+    const COLORREF border_rgb = CurrentBorderColor();
 
     const RECT inner_rc{
         kBorderThicknessPx,
@@ -222,12 +280,50 @@ void LivePipWindow::PaintContentToDc(HDC target_dc, int cw, int ch) noexcept {
         std::max<LONG>(kBorderThicknessPx, cw - kBorderThicknessPx),
         std::max<LONG>(kBorderThicknessPx, ch - kBorderThicknessPx)};
 
+    const bool has_frozen_image =
+        (frozen_ && frozen_dc_.IsValid() && frozen_bmp_.IsValid() &&
+         frozen_size_.width > 0 && frozen_size_.height > 0);
     const bool has_fallback_image =
         (mode_ == PipProjectionMode::kFixedScreenCapture &&
          fallback_dc_.IsValid() &&
          fallback_bmp_.IsValid());
 
-    if (has_fallback_image) {
+    if (has_frozen_image) {
+        HGDIOBJ old_bmp = ::SelectObject(frozen_dc_.Get(), frozen_bmp_.Get());
+        ::SetStretchBltMode(target_dc, HALFTONE);
+        ::SetBrushOrgEx(target_dc, 0, 0, nullptr);
+        ::StretchBlt(
+            target_dc,
+            inner_rc.left,
+            inner_rc.top,
+            inner_rc.right - inner_rc.left,
+            inner_rc.bottom - inner_rc.top,
+            frozen_dc_.Get(),
+            0,
+            0,
+            frozen_size_.width,
+            frozen_size_.height,
+            SRCCOPY);
+        ::SelectObject(frozen_dc_.Get(), old_bmp);
+
+        // Crisp subtle amber "已冻结" badge in top-right corner so user never mistakes it for live feed
+        if ((inner_rc.right - inner_rc.left) >= 64 && (inner_rc.bottom - inner_rc.top) >= 28) {
+            const int bw = 48;
+            const int bh = 18;
+            RECT badge_rc{inner_rc.right - bw - 4, inner_rc.top + 4, inner_rc.right - 4, inner_rc.top + 4 + bh};
+            UniqueBrush badge_bg(::CreateSolidBrush(RGB(180, 83, 9)));
+            ::FillRect(target_dc, &badge_rc, badge_bg.Get());
+            UniqueFont bf(::CreateFontW(
+                -11, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+                DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Microsoft YaHei UI"));
+            HGDIOBJ old_f = ::SelectObject(target_dc, bf.Get());
+            ::SetBkMode(target_dc, TRANSPARENT);
+            ::SetTextColor(target_dc, RGB(255, 251, 235));
+            ::DrawTextW(target_dc, L"\u5DF2\u51BB\u7ED3", -1, &badge_rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            ::SelectObject(target_dc, old_f);
+        }
+    } else if (has_fallback_image) {
         HGDIOBJ old_bmp = ::SelectObject(fallback_dc_.Get(), fallback_bmp_.Get());
         ::SetStretchBltMode(target_dc, HALFTONE);
         ::SetBrushOrgEx(target_dc, 0, 0, nullptr);

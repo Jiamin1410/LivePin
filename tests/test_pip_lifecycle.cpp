@@ -263,6 +263,38 @@ void TestDesktopPetFilteringAndCompositedScreenPixels() {
         LP_EXPECT_TRUE(GetGValue(px) > 150);
     }
 
+    // 4. Verify v1.5.0 F1-F4 live lifecycle: CaptureCurrentFrameBgra, Freeze/Unfreeze, HoverReveal, WatchMode, HideAll
+    livepin::LivePipWindow* pip = mgr.Sessions()[0].get();
+    livepin::PipFrameSnapshot snap{};
+    LP_EXPECT_TRUE(pip->CaptureCurrentFrameBgra(&snap, true));
+    LP_EXPECT_TRUE(snap.width > 0 && snap.height > 0 && !snap.bgra_pixels.empty());
+
+    pip->SetFrozen(true);
+    LP_EXPECT_TRUE(pip->IsFrozen());
+    PumpPendingMessages();
+    pip->SetFrozen(false);
+    LP_EXPECT_FALSE(pip->IsFrozen());
+    PumpPendingMessages();
+
+    pip->SetHoverReveal(true);
+    LP_EXPECT_TRUE(pip->IsHoverRevealEnabled());
+    LP_EXPECT_TRUE(pip->OpacityPercent() <= 40);
+    pip->SetHoverReveal(false);
+    LP_EXPECT_FALSE(pip->IsHoverRevealEnabled());
+
+    pip->SetWatchMode(livepin::PipWatchMode::kAlertOnChange);
+    LP_EXPECT_EQ(pip->WatchMode(), livepin::PipWatchMode::kAlertOnChange);
+    pip->SetWatchMode(livepin::PipWatchMode::kAlertOnIdle);
+    LP_EXPECT_EQ(pip->WatchMode(), livepin::PipWatchMode::kAlertOnIdle);
+    pip->SetWatchMode(livepin::PipWatchMode::kOff);
+
+    mgr.SetAllWindowsHidden(true);
+    LP_EXPECT_TRUE(mgr.AreWindowsHidden());
+    LP_EXPECT_TRUE(pip->IsHiddenByBossKey());
+    mgr.SetAllWindowsHidden(false);
+    LP_EXPECT_FALSE(mgr.AreWindowsHidden());
+    LP_EXPECT_FALSE(pip->IsHiddenByBossKey());
+
     mgr.Shutdown();
 }
 

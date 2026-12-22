@@ -21,7 +21,8 @@ enum class HotkeyAction : int32_t {
     kRegionSelect = 1001,
     kLiveSticky = 1002,
     kLivePip = 1003,
-    kInstantGif = 1004
+    kInstantGif = 1004,
+    kToggleHideAll = 1005
 };
 
 struct HotkeyRegistrationEntry {

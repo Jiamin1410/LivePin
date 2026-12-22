@@ -233,6 +233,37 @@ Status Application::Initialize(HINSTANCE hinstance, const AppLaunchOptions& opti
         tray_controller_.UpdatePipSessionCounts(
             pip_manager_.ActiveSessionCount(),
             pip_manager_.ClickThroughSessionCount());
+        if (pip_manager_.ActiveSessionCount() == 0 && sticky_manager_.ActiveSessionCount() == 0) {
+            pinned_hidden_ = false;
+            tray_controller_.UpdatePinnedHiddenState(false);
+        }
+    });
+    pip_manager_.SetFrameActionCallback([this](uint32_t /*sid*/, PipFrameSnapshot snap, bool convert_to_sticky) {
+        if (snap.bgra_pixels.empty() || snap.width <= 0 || snap.height <= 0) return;
+        if (convert_to_sticky) {
+            auto st = sticky_manager_.CreateFromBgra(
+                snap.screen_rect, std::move(snap.bgra_pixels), snap.width, snap.height, config_);
+            if (!st.ok()) {
+                tray_controller_.ShowBalloonNotification(L"\u8F6C\u8D34\u7EB8\u5931\u8D25", Utf8ToWideLossy(st.status().message));
+            }
+        } else {
+            const Status cb = WriteStickyImageToClipboard(
+                host_hwnd_.Get(), snap.bgra_pixels.data(), snap.width, snap.height, snap.width * 4);
+            if (cb.ok()) {
+                tray_controller_.ShowBalloonNotification(L"\u753B\u4E2D\u753B\u5DF2\u590D\u5236", L"\u5F53\u524D\u753B\u9762\u5DF2\u5199\u5165\u526A\u8D34\u677F\uFF0C\u53EF\u76F4\u63A5 Ctrl+V \u7C98\u8D34");
+            } else {
+                tray_controller_.ShowBalloonNotification(L"\u590D\u5236\u5931\u8D25", Utf8ToWideLossy(cb.message));
+            }
+        }
+    });
+    pip_manager_.SetWatchAlertCallback([this](uint32_t sid, RegionWatchEvent ev) {
+        wchar_t title[64]{};
+        std::swprintf(title, 64, L"LivePin \u753B\u4E2D\u753B #%u \u76D1\u63A7\u63D0\u9192", static_cast<unsigned>(sid));
+        if (ev == RegionWatchEvent::kBecameIdle) {
+            tray_controller_.ShowBalloonNotification(title, L"\u76D1\u63A7\u533A\u57DF\u5DF2\u505C\u6B62\u53D8\u52A8\uFF08\u7F16\u8BD1 / \u4E0B\u8F7D\u6216\u4EFB\u52A1\u53EF\u80FD\u5DF2\u5B8C\u6210\uFF09");
+        } else if (ev == RegionWatchEvent::kChanged) {
+            tray_controller_.ShowBalloonNotification(title, L"\u68C0\u6D4B\u5230\u76D1\u63A7\u533A\u57DF\u753B\u9762\u53D1\u751F\u53D8\u5316");
+        }
     });
 
     if (Status gif_st = gif_recorder_.Initialize(hinstance_, host_hwnd_.Get()); !gif_st.ok()) {
@@ -255,6 +286,10 @@ Status Application::Initialize(HINSTANCE hinstance, const AppLaunchOptions& opti
     }
     sticky_manager_.SetStateChangedCallback([this](size_t count) {
         tray_controller_.UpdateStickySessionCount(count);
+        if (count == 0 && pip_manager_.ActiveSessionCount() == 0) {
+            pinned_hidden_ = false;
+            tray_controller_.UpdatePinnedHiddenState(false);
+        }
     });
 
     hotkey_manager_.AttachWindow(host_hwnd_.Get());
@@ -425,6 +460,10 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
 
 void Application::OnHotkeyTriggered(HotkeyAction action) {
     LIVEPIN_LOG_INFO("App", "Hotkey action triggered: %s", HotkeyActionToDisplayName(action));
+    if (action == HotkeyAction::kToggleHideAll) {
+        ToggleHideAllPinnedWindows();
+        return;
+    }
     if (gif_recorder_.IsRecording() &&
         (action == HotkeyAction::kInstantGif || action == HotkeyAction::kRegionSelect)) {
         gif_recorder_.StopRecording();
@@ -444,6 +483,8 @@ void Application::OnHotkeyTriggered(HotkeyAction action) {
         case HotkeyAction::kInstantGif:
             intent = SelectorEntryIntent::kDirectInstantGif;
             break;
+        case HotkeyAction::kToggleHideAll:
+            return;
     }
 
     double wakeup_ms = 0.0;
@@ -628,6 +669,9 @@ void Application::OnTrayCommand(TrayCommand cmd) {
         case TrayCommand::kCloseAllStickies:
             sticky_manager_.CloseAllSessions();
             break;
+        case TrayCommand::kToggleHideAllPinned:
+            ToggleHideAllPinnedWindows();
+            break;
         case TrayCommand::kOpenSettings:
             OpenSettingsWindow();
             break;
@@ -643,6 +687,19 @@ void Application::OnTrayCommand(TrayCommand cmd) {
             }
             break;
     }
+}
+
+void Application::ToggleHideAllPinnedWindows() {
+    if (pip_manager_.ActiveSessionCount() == 0 && sticky_manager_.ActiveSessionCount() == 0) {
+        pinned_hidden_ = false;
+        tray_controller_.UpdatePinnedHiddenState(false);
+        return;
+    }
+    pinned_hidden_ = !pinned_hidden_;
+    pip_manager_.SetAllWindowsHidden(pinned_hidden_);
+    sticky_manager_.SetAllWindowsHidden(pinned_hidden_);
+    tray_controller_.UpdatePinnedHiddenState(pinned_hidden_);
+    LIVEPIN_LOG_INFO("App", "Pinned windows visibility toggled: hidden=%s", pinned_hidden_ ? "true" : "false");
 }
 
 void Application::OpenSettingsWindow() {
@@ -687,6 +744,7 @@ bool Application::ApplyAndSaveConfiguration(const AppConfig& next_config) {
                     case HotkeyAction::kLiveSticky: conflicts += L"\u622A\u56FE"; break;
                     case HotkeyAction::kLivePip: conflicts += L"\u5C40\u90E8\u753B\u4E2D\u753B"; break;
                     case HotkeyAction::kInstantGif: conflicts += L"\u6781\u901F\u5F55 GIF"; break;
+                    case HotkeyAction::kToggleHideAll: conflicts += L"\u9690\u85CF\u7F6E\u9876\u7A97"; break;
                 }
                 conflicts += L" (" + Utf8ToWideLossy(FormatHotkeyChord(entry.binding)) + L")";
             }

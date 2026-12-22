@@ -65,14 +65,30 @@ Result<uint32_t> StickySessionManager::CreateFromRegion(
     if (Status cap_st = capturer->CaptureInto(pixels.data(), rect.width * 4); !cap_st.ok()) {
         return Result<uint32_t>::FromStatus(cap_st);
     }
+    return CreateFromBgra(rect, std::move(pixels), rect.width, rect.height, app_config);
+}
+
+Result<uint32_t> StickySessionManager::CreateFromBgra(
+    const PhysicalRect& source_rect,
+    std::vector<uint8_t> bgra_pixels,
+    int32_t width,
+    int32_t height,
+    const AppConfig& app_config) {
+    if (!initialized_) {
+        return Result<uint32_t>::Err(ErrorCode::kInvalidArgument, "StickySessionManager not initialized");
+    }
+    if (width <= 0 || height <= 0 ||
+        bgra_pixels.size() < static_cast<size_t>(width) * static_cast<size_t>(height) * 4u) {
+        return Result<uint32_t>::Err(ErrorCode::kInvalidArgument, "Invalid BGRA image for Live Sticky");
+    }
 
     const uint32_t id = next_session_id_++;
     StickyCreateOptions opts{};
     opts.session_id = id;
-    opts.source_rect = rect;
-    opts.bgra_pixels = std::move(pixels);
-    opts.image_width = rect.width;
-    opts.image_height = rect.height;
+    opts.source_rect = source_rect;
+    opts.bgra_pixels = std::move(bgra_pixels);
+    opts.image_width = width;
+    opts.image_height = height;
     opts.snap_threshold_px = app_config.pip.snap_threshold_px;
 
     auto sticky = std::make_unique<LiveStickyWindow>();
@@ -98,10 +114,14 @@ Result<uint32_t> StickySessionManager::CreateFromRegion(
         "Sticky",
         "Created LiveSticky session #%u (%dx%d)",
         static_cast<unsigned>(id),
-        static_cast<int>(rect.width),
-        static_cast<int>(rect.height));
+        static_cast<int>(width),
+        static_cast<int>(height));
 
     sessions_.push_back(std::move(sticky));
+    if (all_hidden_) {
+        all_hidden_ = false;
+        SetAllWindowsHidden(false);
+    }
     NotifyStateChanged();
     return Result<uint32_t>::Ok(id);
 }
@@ -143,6 +163,13 @@ void StickySessionManager::CloseAllSessions() noexcept {
     }
     LIVEPIN_LOG_INFO("Sticky", "Closed all LiveSticky sessions");
     NotifyStateChanged();
+}
+
+void StickySessionManager::SetAllWindowsHidden(bool hidden) noexcept {
+    all_hidden_ = hidden;
+    for (auto& s : sessions_) {
+        s->SetHiddenByBossKey(hidden);
+    }
 }
 
 bool StickySessionManager::HandleHostMessage(UINT msg, WPARAM wparam, LPARAM lparam) {

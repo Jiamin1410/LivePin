@@ -1,5 +1,7 @@
 #include "livepin/core/pip_math.h"
 
+#include <vector>
+
 #include "test_harness.h"
 
 namespace {
@@ -82,11 +84,61 @@ void TestOpacitySteppingAndInitialPlacement() {
     LP_EXPECT_EQ(init_rc, (livepin::PhysicalRect{2256, 1356, 304, 204}));
 }
 
+void TestRegionWatchPixelDiffAndDetector() {
+    const int32_t w = 64, h = 64;
+    std::vector<uint8_t> a(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u, 40u);
+    std::vector<uint8_t> b = a;
+
+    // Identical frames -> 0.0
+    LP_EXPECT_NEAR(livepin::ComputeBgraRegionChangeRatio(a.data(), b.data(), w, h, w * 4), 0.0, 1e-6);
+
+    // Subtle noise below threshold (delta = 5 <= 18) -> 0.0
+    for (size_t i = 0; i < b.size(); i += 4u) b[i + 2] = 45u;
+    LP_EXPECT_NEAR(livepin::ComputeBgraRegionChangeRatio(a.data(), b.data(), w, h, w * 4), 0.0, 1e-6);
+
+    // Paint top-left quadrant (25% area) bright white -> ~0.25
+    b = a;
+    for (int32_t y = 0; y < 32; ++y) {
+        for (int32_t x = 0; x < 32; ++x) {
+            uint8_t* p = &b[(static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4u];
+            p[0] = 240u; p[1] = 240u; p[2] = 240u;
+        }
+    }
+    const double ratio = livepin::ComputeBgraRegionChangeRatio(a.data(), b.data(), w, h, w * 4);
+    LP_EXPECT_NEAR(ratio, 0.25, 0.01);
+
+    // Mode 1: On Change with 5000ms cooldown
+    livepin::RegionWatchDetector det;
+    det.Configure(livepin::PipWatchMode::kAlertOnChange, 0.02, 5000, 3000);
+    LP_EXPECT_EQ(det.OnFrameDiff(0.005, 1000), livepin::RegionWatchEvent::kNone);
+    LP_EXPECT_EQ(det.OnFrameDiff(0.10, 2000), livepin::RegionWatchEvent::kChanged);
+    // Cooldown suppresses immediate repeat
+    LP_EXPECT_EQ(det.OnFrameDiff(0.12, 4000), livepin::RegionWatchEvent::kNone);
+    // After 5000ms cooldown, fires again
+    LP_EXPECT_EQ(det.OnFrameDiff(0.08, 7000), livepin::RegionWatchEvent::kChanged);
+
+    // Mode 2: On Idle (build/download finished after 3000ms of quiet following activity)
+    det.Configure(livepin::PipWatchMode::kAlertOnIdle, 0.02, 5000, 3000);
+    // Initially quiet -> never fires before seeing activity
+    LP_EXPECT_EQ(det.OnFrameDiff(0.0, 1000), livepin::RegionWatchEvent::kNone);
+    LP_EXPECT_EQ(det.OnFrameDiff(0.0, 5000), livepin::RegionWatchEvent::kNone);
+    // Activity observed at t=6000 and t=7000
+    LP_EXPECT_EQ(det.OnFrameDiff(0.15, 6000), livepin::RegionWatchEvent::kNone);
+    LP_EXPECT_EQ(det.OnFrameDiff(0.20, 7000), livepin::RegionWatchEvent::kNone);
+    // Still quiet at t=9000 (< 3000ms since 7000)
+    LP_EXPECT_EQ(det.OnFrameDiff(0.0, 9000), livepin::RegionWatchEvent::kNone);
+    // Quiet at t=10000 (>= 3000ms since 7000) -> fires kBecameIdle once!
+    LP_EXPECT_EQ(det.OnFrameDiff(0.0, 10000), livepin::RegionWatchEvent::kBecameIdle);
+    // Remains quiet at t=15000 -> does NOT spam again until new activity occurs
+    LP_EXPECT_EQ(det.OnFrameDiff(0.0, 15000), livepin::RegionWatchEvent::kNone);
+}
+
 }  // namespace
 
 int main() {
     TestShadowCompensatedNormalizedDwmCrop();
     TestProportionalWheelZoomAndAspectLock();
     TestOpacitySteppingAndInitialPlacement();
+    TestRegionWatchPixelDiffAndDetector();
     return livepin_test::FinalizeSuite("test_pip_math");
 }

@@ -100,6 +100,7 @@ void TestAtomicConfigPersistenceWithUnicodePath() {
     LP_EXPECT_EQ(loaded.pip.default_opacity_percent, 85);
     LP_EXPECT_EQ(loaded.translation.model_name, std::string("deepseek-chat"));
     LP_EXPECT_EQ(loaded.hotkeys.live_pip, cfg.hotkeys.live_pip);
+    LP_EXPECT_EQ(livepin::FormatHotkeyChord(loaded.hotkeys.toggle_hide_all), std::string("Alt+4"));
 
     ::DeleteFileW(cfg_wpath.c_str());
     ::RemoveDirectoryW(sub_dir.c_str());

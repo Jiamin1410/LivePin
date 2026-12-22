@@ -52,7 +52,9 @@ Pin a live region of any window on top of your desktop. Even when other fullscre
 ![Live PiP Window](docs/images/feature-pip.png)
 
 - **Low-Overhead Hardware Projection**: Powered by the Windows DWM Thumbnail API with near-zero CPU usage.
-- **Flexible Controls**: Scroll wheel to resize, `Ctrl + wheel` to adjust opacity, optional click-through mode (restorable from the tray menu), and double-click to bring the source window to the front.
+- **Flexible & Unobtrusive**: Scroll wheel to resize, `Ctrl + wheel` for opacity, **hover-to-reveal opacity** (stay translucent at 35%, snap to 100% on hover), click-through mode, double-click to raise the source window, and global **`Alt + 4`** to hide/restore all pinned PiP & sticky windows at once.
+- **Freeze & Instant Capture**: Press **`P`** to freeze/resume the live feed, **`Ctrl + C`** to copy the current 1:1 frame, or **`E`** to convert it into an interactive sticky card for markup and offline OCR.
+- **Smart Watch Alerts**: Right-click to enable **Alert on Change** (serial output, logs, dashboard spikes) or **Alert on Idle** (build/download completion); notifies via non-intrusive amber border pulses and tray toast without stealing focus.
 - **Note**: Live PiP tracks a target **window**, not a hidden background browser tab. To keep a browser page or video updating underneath other apps, drag that tab into its own window (without minimizing it).
 
 **Common use cases**:
@@ -84,6 +86,7 @@ After launching `LivePin.exe`, it sits quietly in the system tray. Right-click t
 | `Alt + 1` | Screenshot | Pin the selected region for annotation and offline text extraction |
 | `Alt + 2` | Live PiP | Pin a live region of a window on top |
 | `Alt + 3` | Record GIF | Record a region and copy the resulting GIF to the clipboard |
+| `Alt + 4` | Hide / Restore Pinned | Temporarily hide or restore all active PiP and sticky windows |
 | `Esc` | Cancel / Close | Exit selection, leave annotation mode, or close the active pinned window |
 
 ### Data & Logs
