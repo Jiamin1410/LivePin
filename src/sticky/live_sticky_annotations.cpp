@@ -329,13 +329,82 @@ void LiveStickyWindow::CancelInlineTextInput() noexcept {
     Render();
 }
 
+void LiveStickyWindow::InvalidateOcrState() noexcept {
+    if (active_ocr_job_) {
+        active_ocr_job_->cancelled.store(true, std::memory_order_release);
+        active_ocr_job_.reset();
+    }
+    ocr_running_ = false;
+    ocr_ready_ = false;
+    live_text_active_ = false;
+    selection_.Clear();
+    ocr_doc_.lines.clear();
+}
+
+void LiveStickyWindow::SyncPrivacyRedactionToHistory() noexcept {
+    if (recent_capture_id_ == 0 || !on_privacy_sync_ ||
+        image_bgra_.empty() || img_w_ <= 0 || img_h_ <= 0) {
+        return;
+    }
+    std::vector<uint8_t> synced = image_bgra_;
+    ApplyPrivacyAnnotationsToBgra(
+        synced.data(), img_w_, img_h_, img_w_ * 4, annotations_.Items());
+    on_privacy_sync_(recent_capture_id_, img_w_, img_h_, std::move(synced));
+}
+
+void LiveStickyWindow::OnAnnotationsMutated(bool privacy_affected) noexcept {
+    if (!privacy_affected) {
+        return;
+    }
+    InvalidateOcrState();
+    SyncPrivacyRedactionToHistory();
+}
+
+void LiveStickyWindow::AddAnnotation(AnnotationItem item) noexcept {
+    const bool is_privacy = IsPrivacyAnnotationTool(item.tool);
+    annotations_.AddItem(std::move(item));
+    OnAnnotationsMutated(is_privacy);
+    if (hwnd_.IsValid()) {
+        Render();
+    }
+}
+
+bool LiveStickyWindow::UndoLastAnnotation() noexcept {
+    if (!annotations_.CanUndo()) return false;
+    const bool was_privacy = IsPrivacyAnnotationTool(annotations_.Items().back().tool);
+    if (!annotations_.Undo()) return false;
+    OnAnnotationsMutated(was_privacy);
+    return true;
+}
+
+bool LiveStickyWindow::RedoLastAnnotation() noexcept {
+    if (!annotations_.CanRedo()) return false;
+    if (!annotations_.Redo()) return false;
+    const bool is_privacy = !annotations_.Items().empty() &&
+                            IsPrivacyAnnotationTool(annotations_.Items().back().tool);
+    OnAnnotationsMutated(is_privacy);
+    return true;
+}
+
+void LiveStickyWindow::ClearAllAnnotations() noexcept {
+    const bool had_privacy = annotations_.HasPrivacyAnnotations();
+    annotations_.Clear();
+    OnAnnotationsMutated(had_privacy);
+}
+
 bool LiveStickyWindow::BakeAnnotatedImageBgra(std::vector<uint8_t>* out_bgra) noexcept {
     CommitInlineTextInput();
-    if (out_bgra == nullptr || img_w_ <= 0 || img_h_ <= 0 || image_bgra_.empty()) return false;
+    if (out_bgra == nullptr) return false;
+    out_bgra->clear();
+    if (img_w_ <= 0 || img_h_ <= 0 || image_bgra_.empty()) return false;
 
-    if (annotations_.Empty() || d2d_shared_ == nullptr || d2d_shared_->D2dFactory() == nullptr) {
+    if (annotations_.Empty()) {
         *out_bgra = image_bgra_;
         return true;
+    }
+    // Fail-closed: NEVER fall back to raw unredacted image_bgra_ when annotations exist!
+    if (d2d_shared_ == nullptr || d2d_shared_->D2dFactory() == nullptr) {
+        return false;
     }
 
     // Bake all annotations (including irreversible mosaic & opaque redaction) onto a 1:1 top-down DIB
@@ -389,17 +458,33 @@ bool LiveStickyWindow::BakeAnnotatedImageBgra(std::vector<uint8_t>* out_bgra) no
 
 void LiveStickyWindow::CopyAnnotatedImageToClipboard() noexcept {
     std::vector<uint8_t> baked;
-    if (!BakeAnnotatedImageBgra(&baked)) return;
+    if (!BakeAnnotatedImageBgra(&baked)) {
+        ShowBannerStatus(
+            L"\u56FE\u50CF\u5408\u6210\u5931\u8D25\uFF0C\u5DF2\u53D6\u6D88\u590D\u5236\u4EE5\u9632\u539F\u56FE\u6CC4\u9732",
+            3200);
+        return;
+    }
     if (WriteStickyImageToClipboard(hwnd_.Get(), baked.data(), img_w_, img_h_, img_w_ * 4).ok()) {
         ShowBannerStatus(annotations_.Empty()
             ? L"\u2713 \u5DF2\u590D\u5236\u622A\u56FE\u5230\u526A\u8D34\u677F"
             : L"\u2713 \u5DF2\u590D\u5236\u5E26\u6807\u6CE8\u622A\u56FE\u5230\u526A\u8D34\u677F");
+    } else {
+        ShowBannerStatus(L"\u5199\u5165\u526A\u8D34\u677F\u5931\u8D25", 2600);
     }
 }
 
 void LiveStickyWindow::SaveAnnotatedImageToPngFile() noexcept {
     std::vector<uint8_t> baked;
-    if (!BakeAnnotatedImageBgra(&baked)) return;
+    if (!BakeAnnotatedImageBgra(&baked)) {
+        ShowBannerStatus(
+            L"\u56FE\u50CF\u5408\u6210\u5931\u8D25\uFF0C\u5DF2\u53D6\u6D88\u4FDD\u5B58\u4EE5\u9632\u539F\u56FE\u6CC4\u9732",
+            3200);
+        return;
+    }
+
+    const int32_t save_w = img_w_;
+    const int32_t save_h = img_h_;
+    const std::shared_ptr<bool> alive = alive_flag_;
 
     SYSTEMTIME st{};
     ::GetLocalTime(&st);
@@ -424,11 +509,13 @@ void LiveStickyWindow::SaveAnnotatedImageToPngFile() noexcept {
     ofn.lpstrDefExt = L"png";
     ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
     if (::GetSaveFileNameW(&ofn)) {
-        const Status save_st = SaveBgraImageToPngFile(file_buf, baked.data(), img_w_, img_h_, img_w_ * 4);
-        if (save_st.ok()) {
-            ShowBannerStatus(L"\u2713 \u5DF2\u4FDD\u5B58 PNG \u56FE\u7247");
-        } else {
-            ShowBannerStatus(Utf8ToWideLossy(save_st.message), 2800);
+        const Status save_st = SaveBgraImageToPngFile(file_buf, baked.data(), save_w, save_h, save_w * 4);
+        if (alive && *alive) {
+            if (save_st.ok()) {
+                ShowBannerStatus(L"\u2713 \u5DF2\u4FDD\u5B58 PNG \u56FE\u7247");
+            } else {
+                ShowBannerStatus(Utf8ToWideLossy(save_st.message), 2800);
+            }
         }
     }
 }

@@ -9,8 +9,10 @@
 #endif
 #include <windows.h>
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <vector>
 
 #include "livepin/core/dpi_geometry.h"
@@ -105,6 +107,8 @@ public:
     void RefreshSourceWindowState() noexcept;
 
 private:
+    static constexpr UINT kMsgWatchSampleReady = WM_APP + 0x330;
+
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) noexcept;
     LRESULT HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) noexcept;
 
@@ -122,7 +126,12 @@ private:
     void ResizeDwmWindowSmooth(const PhysicalRect& current_bounds, const PhysicalRect& target_bounds) noexcept;
     void StartOrStopFallbackTimer() noexcept;
     void StartOrStopWatchTimer() noexcept;
+    void EnsureWatchWorkerStarted() noexcept;
+    void StopWatchWorker() noexcept;
     void RunWatchTick() noexcept;
+    void HandleWatchSampleReady() noexcept;
+    void ProcessWatchSample(int32_t width, int32_t height, std::vector<uint8_t> sample_bgra) noexcept;
+    static DWORD WINAPI WatchWorkerProc(LPVOID param) noexcept;
     void TriggerAlertBorderPulse() noexcept;
     // Returns true if captured screen region pixels changed since last frame.
     bool CaptureFallbackFrame() noexcept;
@@ -169,6 +178,7 @@ private:
     int32_t nc_delta_h_ = 0;
     bool timer_armed_ = false;
     bool watch_timer_armed_ = false;
+    bool watch_stagger_pending_ = false;
     bool pulse_timer_armed_ = false;
     int pulse_steps_remaining_ = 0;
     bool pulse_highlight_on_ = false;
@@ -180,10 +190,32 @@ private:
     std::vector<uint8_t> frozen_pixels_;
     PhysicalSize frozen_size_;
 
+    struct WatchWorkerState {
+        std::atomic<bool> stop_requested{false};
+        std::atomic<bool> task_pending{false};
+        std::atomic<bool> busy{false};
+        UniqueKernelHandle wake_event;
+
+        SrwLock lock;
+        HWND source_hwnd = nullptr;
+        HWND target_hwnd = nullptr;
+        NormalizedSubRect normalized_crop{};
+        uint64_t request_generation = 0;
+
+        bool has_result = false;
+        uint64_t result_generation = 0;
+        int32_t sample_w = 0;
+        int32_t sample_h = 0;
+        std::vector<uint8_t> sample_bgra;
+    };
+
     // Region change watch state (allocated only while watch mode != kOff)
     RegionWatchDetector watch_detector_;
     std::vector<uint8_t> watch_prev_pixels_;
     PhysicalSize watch_prev_size_;
+    uint64_t watch_generation_ = 0;
+    std::shared_ptr<WatchWorkerState> watch_state_;
+    UniqueKernelHandle watch_thread_;
 
     // Drag state
     bool dragging_ = false;

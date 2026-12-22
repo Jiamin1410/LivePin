@@ -2,6 +2,7 @@
 #define LIVEPIN_CORE_PIP_MATH_H_
 
 #include <cstdint>
+#include <vector>
 
 #include "livepin/core/dpi_geometry.h"
 
@@ -77,6 +78,19 @@ double ComputeBgraRegionChangeRatio(
     int32_t height,
     int32_t stride_bytes,
     int32_t channel_delta_threshold = 18) noexcept;
+
+// Extracts a compact downsampled BGRA sample (longest side <= max_dim) from crop_rect inside
+// a top-down 32-bit BGRA frame for low-memory Smart Watch diffing.
+void DownsampleBgraSubRect(
+    const uint8_t* src_bgra,
+    int32_t src_width,
+    int32_t src_height,
+    int32_t src_stride_bytes,
+    const PhysicalRect& crop_rect,
+    int32_t max_dim,
+    int32_t* out_width,
+    int32_t* out_height,
+    std::vector<uint8_t>* out_bgra);
 
 // Pure deterministic state machine for PiP Smart Watch ("On Change" & "On Idle/Done").
 class RegionWatchDetector {

@@ -127,6 +127,7 @@ Status LivePipWindow::CreateHostWindow(const PhysicalRect& bounds, bool use_no_r
         if (watch_timer_armed_) {
             ::KillTimer(hwnd_.Get(), kWatchTimerId);
             watch_timer_armed_ = false;
+            watch_stagger_pending_ = false;
         }
         if (pulse_timer_armed_) {
             ::KillTimer(hwnd_.Get(), kPulseTimerId);
@@ -306,6 +307,7 @@ Status LivePipWindow::Create(
 }
 
 void LivePipWindow::Destroy() noexcept {
+    StopWatchWorker();
     if (hwnd_.IsValid()) {
         if (timer_armed_) {
             ::KillTimer(hwnd_.Get(), kFallbackCaptureTimerId);
@@ -314,6 +316,7 @@ void LivePipWindow::Destroy() noexcept {
         if (watch_timer_armed_) {
             ::KillTimer(hwnd_.Get(), kWatchTimerId);
             watch_timer_armed_ = false;
+            watch_stagger_pending_ = false;
         }
         if (pulse_timer_armed_) {
             ::KillTimer(hwnd_.Get(), kPulseTimerId);
@@ -323,11 +326,11 @@ void LivePipWindow::Destroy() noexcept {
     dwm_thumbnail_.Reset();
     frozen_bmp_.Reset();
     frozen_dc_.Reset();
-    frozen_pixels_.clear();
+    std::vector<uint8_t>().swap(frozen_pixels_);
     frozen_size_ = PhysicalSize{};
     frozen_ = false;
     watch_detector_.Configure(PipWatchMode::kOff);
-    watch_prev_pixels_.clear();
+    std::vector<uint8_t>().swap(watch_prev_pixels_);
     watch_prev_size_ = PhysicalSize{};
     pulse_steps_remaining_ = 0;
     pulse_highlight_on_ = false;
@@ -783,14 +786,18 @@ void LivePipWindow::SetHoverReveal(bool enabled) noexcept {
 }
 
 void LivePipWindow::SetWatchMode(PipWatchMode mode) noexcept {
+    ++watch_generation_;
     watch_detector_.Configure(mode, 0.015, 5000, 3000);
-    watch_prev_pixels_.clear();
+    std::vector<uint8_t>().swap(watch_prev_pixels_);
     watch_prev_size_ = PhysicalSize{};
     pulse_steps_remaining_ = 0;
     pulse_highlight_on_ = false;
     if (hwnd_.IsValid() && pulse_timer_armed_) {
         ::KillTimer(hwnd_.Get(), kPulseTimerId);
         pulse_timer_armed_ = false;
+    }
+    if (mode == PipWatchMode::kOff) {
+        StopWatchWorker();
     }
     StartOrStopWatchTimer();
     UpdateNativeBorderColor();

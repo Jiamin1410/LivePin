@@ -45,6 +45,10 @@ void StickySessionManager::SetStateChangedCallback(StateChangedCallback callback
     on_state_changed_ = std::move(callback);
 }
 
+void StickySessionManager::SetPrivacySyncCallback(PrivacySyncCallback callback) {
+    on_privacy_sync_ = std::move(callback);
+}
+
 Result<uint32_t> StickySessionManager::CreateFromRegion(
     const SelectionOutcome& selection,
     const AppConfig& app_config) {
@@ -73,7 +77,8 @@ Result<uint32_t> StickySessionManager::CreateFromBgra(
     std::vector<uint8_t> bgra_pixels,
     int32_t width,
     int32_t height,
-    const AppConfig& app_config) {
+    const AppConfig& app_config,
+    uint32_t recent_capture_id) {
     if (!initialized_) {
         return Result<uint32_t>::Err(ErrorCode::kInvalidArgument, "StickySessionManager not initialized");
     }
@@ -85,6 +90,7 @@ Result<uint32_t> StickySessionManager::CreateFromBgra(
     const uint32_t id = next_session_id_++;
     StickyCreateOptions opts{};
     opts.session_id = id;
+    opts.recent_capture_id = recent_capture_id;
     opts.source_rect = source_rect;
     opts.bgra_pixels = std::move(bgra_pixels);
     opts.image_width = width;
@@ -105,7 +111,8 @@ Result<uint32_t> StickySessionManager::CreateFromBgra(
                     static_cast<WPARAM>(sid),
                     close_all ? 1 : 0);
             }
-        });
+        },
+        on_privacy_sync_);
     if (!st.ok()) {
         return Result<uint32_t>::FromStatus(st);
     }

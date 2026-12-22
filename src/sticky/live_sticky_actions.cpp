@@ -66,6 +66,8 @@ void LiveStickyWindow::TriggerTextExtraction() noexcept {
     auto job = std::make_shared<OcrJobState>();
     job->ocr_manager = ocr_manager_;
     job->image_bgra = image_bgra_;
+    ApplyPrivacyAnnotationsToBgra(
+        job->image_bgra.data(), img_w_, img_h_, img_w_ * 4, annotations_.Items());
     job->width = img_w_;
     job->height = img_h_;
     job->target_hwnd = hwnd_.Get();
@@ -246,8 +248,8 @@ void LiveStickyWindow::ShowContextMenu(POINT screen_pt) noexcept {
         case kCmdAnnotText: SetActiveAnnotationTool(AnnotationTool::kText); break;
         case kCmdAnnotMosaic: SetActiveAnnotationTool(AnnotationTool::kMosaic); break;
         case kCmdAnnotRedact: SetActiveAnnotationTool(AnnotationTool::kRedact); break;
-        case kCmdAnnotUndo: if (annotations_.Undo()) Render(); break;
-        case kCmdAnnotClear: annotations_.Clear(); Render(); break;
+        case kCmdAnnotUndo: if (UndoLastAnnotation()) Render(); break;
+        case kCmdAnnotClear: ClearAllAnnotations(); Render(); break;
         case kCmdCopyAction: CopySelectedTextOrImage(); break;
         case kCmdSavePng: SaveAnnotatedImageToPngFile(); break;
         case kCmdResetView:

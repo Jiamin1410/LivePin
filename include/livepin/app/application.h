@@ -66,7 +66,7 @@ private:
     void OpenSettingsWindow();
     void OpenRecentCapturesWindow();
     void RestoreLatestCaptureAsSticky();
-    void RecordRecentCapture(
+    uint32_t RecordRecentCapture(
         const char* source_tag_utf8,
         const PhysicalRect& rect,
         int32_t width,

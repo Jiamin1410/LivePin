@@ -48,6 +48,39 @@ uint32_t RecentCaptureStore::Push(
     return items_.empty() ? 0 : items_.front().id;
 }
 
+bool RecentCaptureStore::UpdatePixelsById(
+    uint32_t id,
+    int32_t width,
+    int32_t height,
+    std::vector<uint8_t> bgra_pixels) noexcept {
+    if (id == 0 || width <= 0 || height <= 0) {
+        return false;
+    }
+    const size_t expected = static_cast<size_t>(width) * static_cast<size_t>(height) * 4u;
+    if (bgra_pixels.size() < expected) {
+        return false;
+    }
+    if (bgra_pixels.size() > expected) {
+        bgra_pixels.resize(expected);
+    }
+
+    const auto it = std::find_if(
+        items_.begin(),
+        items_.end(),
+        [id](const RecentCaptureItem& item) { return item.id == id; });
+    if (it == items_.end()) {
+        return false;
+    }
+    const size_t old_bytes = it->PixelBytes();
+    total_bytes_ = (total_bytes_ >= old_bytes) ? (total_bytes_ - old_bytes) : 0u;
+    it->width = width;
+    it->height = height;
+    it->bgra_pixels = std::move(bgra_pixels);
+    total_bytes_ += it->PixelBytes();
+    EnforceBudgets();
+    return true;
+}
+
 bool RecentCaptureStore::RemoveById(uint32_t id) noexcept {
     const auto it = std::find_if(
         items_.begin(),

@@ -133,6 +133,72 @@ void TestRegionWatchPixelDiffAndDetector() {
     LP_EXPECT_EQ(det.OnFrameDiff(0.0, 15000), livepin::RegionWatchEvent::kNone);
 }
 
+void TestDownsampleBgraSubRect() {
+    // 640x480 source with a distinct bright 200x100 sub-region at (100, 120)
+    const int32_t W = 640, H = 480;
+    std::vector<uint8_t> src(static_cast<size_t>(W) * static_cast<size_t>(H) * 4u, 20u);
+    for (int32_t y = 120; y < 220; ++y) {
+        for (int32_t x = 100; x < 300; ++x) {
+            uint8_t* p = &src[(static_cast<size_t>(y) * static_cast<size_t>(W) + static_cast<size_t>(x)) * 4u];
+            p[0] = 50u;
+            p[1] = 180u;
+            p[2] = 220u;
+            p[3] = 0u;  // alpha intentionally 0 in source to verify output normalizes alpha=255
+        }
+    }
+
+    int32_t sw = 0, sh = 0;
+    std::vector<uint8_t> sample;
+    livepin::DownsampleBgraSubRect(
+        src.data(), W, H, W * 4,
+        livepin::PhysicalRect{100, 120, 200, 100},
+        128, &sw, &sh, &sample);
+    LP_EXPECT_EQ(sw, 128);
+    LP_EXPECT_EQ(sh, 64);
+    LP_EXPECT_EQ(sample.size(), static_cast<size_t>(128u * 64u * 4u));
+    // Sampled pixels match crop interior RGB(220, 180, 50) with normalized alpha=255
+    LP_EXPECT_EQ(sample[0], static_cast<uint8_t>(50));
+    LP_EXPECT_EQ(sample[1], static_cast<uint8_t>(180));
+    LP_EXPECT_EQ(sample[2], static_cast<uint8_t>(220));
+    LP_EXPECT_EQ(sample[3], static_cast<uint8_t>(255));
+
+    // Mutate half of the cropped region and verify change ratio on downsampled grid is ~0.5
+    for (int32_t y = 120; y < 220; ++y) {
+        for (int32_t x = 100; x < 200; ++x) {
+            uint8_t* p = &src[(static_cast<size_t>(y) * static_cast<size_t>(W) + static_cast<size_t>(x)) * 4u];
+            p[0] = 10u; p[1] = 10u; p[2] = 10u;
+        }
+    }
+    int32_t sw2 = 0, sh2 = 0;
+    std::vector<uint8_t> sample2;
+    livepin::DownsampleBgraSubRect(
+        src.data(), W, H, W * 4,
+        livepin::PhysicalRect{100, 120, 200, 100},
+        128, &sw2, &sh2, &sample2);
+    LP_EXPECT_EQ(sw2, sw);
+    LP_EXPECT_EQ(sh2, sh);
+    const double diff = livepin::ComputeBgraRegionChangeRatio(
+        sample.data(), sample2.data(), sw, sh, sw * 4);
+    LP_EXPECT_NEAR(diff, 0.5, 0.02);
+
+    // Small crop (<= max_dim) stays 1:1 without upscaling
+    livepin::DownsampleBgraSubRect(
+        src.data(), W, H, W * 4,
+        livepin::PhysicalRect{10, 10, 40, 30},
+        128, &sw, &sh, &sample);
+    LP_EXPECT_EQ(sw, 40);
+    LP_EXPECT_EQ(sh, 30);
+
+    // Invalid / out-of-bounds crop clears outputs safely
+    livepin::DownsampleBgraSubRect(
+        src.data(), W, H, W * 4,
+        livepin::PhysicalRect{900, 900, 50, 50},
+        128, &sw, &sh, &sample);
+    LP_EXPECT_EQ(sw, 0);
+    LP_EXPECT_EQ(sh, 0);
+    LP_EXPECT_TRUE(sample.empty());
+}
+
 }  // namespace
 
 int main() {
@@ -140,5 +206,6 @@ int main() {
     TestProportionalWheelZoomAndAspectLock();
     TestOpacitySteppingAndInitialPlacement();
     TestRegionWatchPixelDiffAndDetector();
+    TestDownsampleBgraSubRect();
     return livepin_test::FinalizeSuite("test_pip_math");
 }

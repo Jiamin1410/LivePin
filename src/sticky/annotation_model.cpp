@@ -29,6 +29,10 @@ int32_t MosaicBlockSizeForPreset(int preset_index) noexcept {
     }
 }
 
+bool IsPrivacyAnnotationTool(AnnotationTool tool) noexcept {
+    return tool == AnnotationTool::kMosaic || tool == AnnotationTool::kRedact;
+}
+
 void ApplyMosaicRectToBgra(
     uint8_t* bgra,
     int32_t width,
@@ -102,6 +106,25 @@ void ApplyRedactRectToBgra(
             p[1] = color.g;
             p[2] = color.r;
             p[3] = 255u;
+        }
+    }
+}
+
+void ApplyPrivacyAnnotationsToBgra(
+    uint8_t* bgra,
+    int32_t width,
+    int32_t height,
+    int32_t stride_bytes,
+    const std::vector<AnnotationItem>& items) noexcept {
+    if (bgra == nullptr || width <= 0 || height <= 0 || stride_bytes < width * 4) {
+        return;
+    }
+    for (const auto& item : items) {
+        if (item.tool == AnnotationTool::kMosaic) {
+            const int32_t bs = std::clamp(static_cast<int32_t>(std::lround(item.stroke_width)), 4, 64);
+            ApplyMosaicRectToBgra(bgra, width, height, stride_bytes, item.start, item.end, bs);
+        } else if (item.tool == AnnotationTool::kRedact) {
+            ApplyRedactRectToBgra(bgra, width, height, stride_bytes, item.start, item.end, item.color);
         }
     }
 }
@@ -236,6 +259,18 @@ void AnnotationDocument::Clear() noexcept {
     items_.clear();
     redo_stack_.clear();
     CancelDraft();
+}
+
+bool AnnotationDocument::HasPrivacyAnnotations() const noexcept {
+    if (has_draft_ && IsPrivacyAnnotationTool(draft_.tool)) {
+        return true;
+    }
+    for (const auto& item : items_) {
+        if (IsPrivacyAnnotationTool(item.tool)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 }  // namespace livepin

@@ -56,6 +56,9 @@ float AnnotationStrokeForPreset(int preset_index) noexcept;
 float AnnotationFontSizeForPreset(int preset_index) noexcept;
 int32_t MosaicBlockSizeForPreset(int preset_index) noexcept;
 
+// Returns true for privacy-masking tools whose coverage must propagate to OCR and history.
+bool IsPrivacyAnnotationTool(AnnotationTool tool) noexcept;
+
 // Pure irreversible pixelation & solid opaque redaction filters operating on top-down 32-bit BGRA buffers.
 void ApplyMosaicRectToBgra(
     uint8_t* bgra,
@@ -74,6 +77,14 @@ void ApplyRedactRectToBgra(
     AnnotationPoint start,
     AnnotationPoint end,
     AnnotationColor color) noexcept;
+
+// Applies all privacy annotations (kMosaic / kRedact) in order onto a top-down 32-bit BGRA buffer.
+void ApplyPrivacyAnnotationsToBgra(
+    uint8_t* bgra,
+    int32_t width,
+    int32_t height,
+    int32_t stride_bytes,
+    const std::vector<AnnotationItem>& items) noexcept;
 
 // Computes a 7-vertex tapered vector arrow polygon (tail -> shaft -> head -> tip -> head -> shaft -> tail)
 // in image-space coordinates. Returns empty vector if start and end are too close (< 4 px).
@@ -106,6 +117,7 @@ public:
     const AnnotationItem& Draft() const noexcept { return draft_; }
     const std::vector<AnnotationItem>& Items() const noexcept { return items_; }
     bool Empty() const noexcept { return items_.empty() && !has_draft_; }
+    bool HasPrivacyAnnotations() const noexcept;
     bool CanUndo() const noexcept { return !items_.empty(); }
     bool CanRedo() const noexcept { return !redo_stack_.empty(); }
 

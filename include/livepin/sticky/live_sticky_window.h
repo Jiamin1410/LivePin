@@ -30,6 +30,7 @@ namespace livepin {
 
 struct StickyCreateOptions {
     uint32_t session_id = 0;
+    uint32_t recent_capture_id = 0;
     PhysicalRect source_rect;
     std::vector<uint8_t> bgra_pixels;  // top-down width * height * 4
     int32_t image_width = 0;
@@ -48,6 +49,11 @@ public:
     static constexpr int32_t kStyleBarRowHeightDip = 24;
 
     using CloseCallback = std::function<void(uint32_t session_id, bool close_all)>;
+    using PrivacySyncCallback = std::function<void(
+        uint32_t recent_capture_id,
+        int32_t width,
+        int32_t height,
+        std::vector<uint8_t> redacted_bgra)>;
 
     LiveStickyWindow() = default;
     ~LiveStickyWindow() noexcept;
@@ -61,14 +67,20 @@ public:
         D2dSharedResources* d2d_shared,
         std::shared_ptr<OcrEngineManager> ocr_manager,
         StickyCreateOptions options,
-        CloseCallback on_close);
+        CloseCallback on_close,
+        PrivacySyncCallback on_privacy_sync = {});
 
     void Destroy() noexcept;
     void SetHiddenByBossKey(bool hidden) noexcept;
 
     uint32_t SessionId() const noexcept { return session_id_; }
+    uint32_t RecentCaptureId() const noexcept { return recent_capture_id_; }
     HWND Hwnd() const noexcept { return hwnd_.Get(); }
     bool HasOcrResult() const noexcept { return ocr_ready_; }
+    bool HasPrivacyAnnotations() const noexcept { return annotations_.HasPrivacyAnnotations(); }
+
+    void AddAnnotation(AnnotationItem item) noexcept;
+    bool BakeAnnotatedImageBgra(std::vector<uint8_t>* out_bgra) noexcept;
 
 private:
     enum class ToolbarBtn : uint8_t {
@@ -134,7 +146,12 @@ private:
     void BeginInlineTextInput(float img_x, float img_y) noexcept;
     void CommitInlineTextInput() noexcept;
     void CancelInlineTextInput() noexcept;
-    bool BakeAnnotatedImageBgra(std::vector<uint8_t>* out_bgra) noexcept;
+    void InvalidateOcrState() noexcept;
+    void SyncPrivacyRedactionToHistory() noexcept;
+    void OnAnnotationsMutated(bool privacy_affected) noexcept;
+    bool UndoLastAnnotation() noexcept;
+    bool RedoLastAnnotation() noexcept;
+    void ClearAllAnnotations() noexcept;
     void CopyAnnotatedImageToClipboard() noexcept;
     void SaveAnnotatedImageToPngFile() noexcept;
 
@@ -165,10 +182,13 @@ private:
     };
 
     uint32_t session_id_ = 0;
+    uint32_t recent_capture_id_ = 0;
     HINSTANCE hinstance_ = nullptr;
     D2dSharedResources* d2d_shared_ = nullptr;
     std::shared_ptr<OcrEngineManager> ocr_manager_;
     CloseCallback on_close_;
+    PrivacySyncCallback on_privacy_sync_;
+    std::shared_ptr<bool> alive_flag_ = std::make_shared<bool>(true);
 
     UniqueHwnd hwnd_;
     ComPtr<ID2D1DCRenderTarget> rt_;

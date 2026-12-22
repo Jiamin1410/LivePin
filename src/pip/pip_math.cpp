@@ -193,6 +193,67 @@ double ComputeBgraRegionChangeRatio(
     return (total > 0) ? (static_cast<double>(changed) / static_cast<double>(total)) : 0.0;
 }
 
+void DownsampleBgraSubRect(
+    const uint8_t* src_bgra,
+    int32_t src_width,
+    int32_t src_height,
+    int32_t src_stride_bytes,
+    const PhysicalRect& crop_rect,
+    int32_t max_dim,
+    int32_t* out_width,
+    int32_t* out_height,
+    std::vector<uint8_t>* out_bgra) {
+    if (out_width == nullptr || out_height == nullptr || out_bgra == nullptr) {
+        return;
+    }
+    *out_width = 0;
+    *out_height = 0;
+    out_bgra->clear();
+
+    if (src_bgra == nullptr || src_width <= 0 || src_height <= 0 ||
+        src_stride_bytes < src_width * 4 || max_dim <= 0) {
+        return;
+    }
+
+    const PhysicalRect bounds{0, 0, src_width, src_height};
+    const PhysicalRect clipped = IntersectRects(crop_rect, bounds);
+    if (clipped.IsEmpty()) {
+        return;
+    }
+
+    int32_t dst_w = clipped.width;
+    int32_t dst_h = clipped.height;
+    if (dst_w > max_dim || dst_h > max_dim) {
+        const double scale = static_cast<double>(max_dim) /
+                             static_cast<double>(std::max(dst_w, dst_h));
+        dst_w = std::max<int32_t>(1, static_cast<int32_t>(std::lround(static_cast<double>(dst_w) * scale)));
+        dst_h = std::max<int32_t>(1, static_cast<int32_t>(std::lround(static_cast<double>(dst_h) * scale)));
+    }
+
+    out_bgra->resize(static_cast<size_t>(dst_w) * static_cast<size_t>(dst_h) * 4u);
+    for (int32_t dy = 0; dy < dst_h; ++dy) {
+        const int32_t sy = clipped.y + std::min<int32_t>(
+            clipped.height - 1,
+            static_cast<int32_t>((static_cast<int64_t>(dy) * 2 + 1) * clipped.height / (static_cast<int64_t>(dst_h) * 2)));
+        const uint8_t* src_row = src_bgra + static_cast<size_t>(sy) * static_cast<size_t>(src_stride_bytes);
+        uint8_t* dst_row = out_bgra->data() + static_cast<size_t>(dy) * static_cast<size_t>(dst_w) * 4u;
+        for (int32_t dx = 0; dx < dst_w; ++dx) {
+            const int32_t sx = clipped.x + std::min<int32_t>(
+                clipped.width - 1,
+                static_cast<int32_t>((static_cast<int64_t>(dx) * 2 + 1) * clipped.width / (static_cast<int64_t>(dst_w) * 2)));
+            const uint8_t* sp = src_row + static_cast<size_t>(sx) * 4u;
+            uint8_t* dp = dst_row + static_cast<size_t>(dx) * 4u;
+            dp[0] = sp[0];
+            dp[1] = sp[1];
+            dp[2] = sp[2];
+            dp[3] = 255u;
+        }
+    }
+
+    *out_width = dst_w;
+    *out_height = dst_h;
+}
+
 void RegionWatchDetector::Configure(
     PipWatchMode mode,
     double change_ratio_threshold,

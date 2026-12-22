@@ -248,6 +248,10 @@ LRESULT LivePipWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
             SyncDwmThumbnailProperties();
             return 0;
 
+        case kMsgWatchSampleReady:
+            HandleWatchSampleReady();
+            return 0;
+
         case WM_TIMER:
             if (wparam == kFallbackCaptureTimerId && mode_ == PipProjectionMode::kFixedScreenCapture && !frozen_) {
                 if (CaptureFallbackFrame()) {

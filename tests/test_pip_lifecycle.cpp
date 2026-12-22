@@ -284,8 +284,15 @@ void TestDesktopPetFilteringAndCompositedScreenPixels() {
 
     pip->SetWatchMode(livepin::PipWatchMode::kAlertOnChange);
     LP_EXPECT_EQ(pip->WatchMode(), livepin::PipWatchMode::kAlertOnChange);
+    // Trigger async Smart Watch tick immediately and verify non-blocking delivery + clean teardown
+    ::SendMessageW(pip->Hwnd(), WM_TIMER, 0x5202, 0);
+    ::Sleep(40);
+    PumpPendingMessages();
     pip->SetWatchMode(livepin::PipWatchMode::kAlertOnIdle);
     LP_EXPECT_EQ(pip->WatchMode(), livepin::PipWatchMode::kAlertOnIdle);
+    ::SendMessageW(pip->Hwnd(), WM_TIMER, 0x5202, 0);
+    ::Sleep(40);
+    PumpPendingMessages();
     pip->SetWatchMode(livepin::PipWatchMode::kOff);
 
     mgr.SetAllWindowsHidden(true);

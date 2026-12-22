@@ -49,7 +49,8 @@ Status LiveStickyWindow::Create(
     D2dSharedResources* d2d_shared,
     std::shared_ptr<OcrEngineManager> ocr_manager,
     StickyCreateOptions options,
-    CloseCallback on_close) {
+    CloseCallback on_close,
+    PrivacySyncCallback on_privacy_sync) {
     if (options.image_width <= 0 || options.image_height <= 0 ||
         options.bgra_pixels.size() < static_cast<size_t>(options.image_width) * static_cast<size_t>(options.image_height) * 4u) {
         return Status::Error(ErrorCode::kInvalidArgument, "Invalid sticky bitmap data");
@@ -61,10 +62,13 @@ Status LiveStickyWindow::Create(
     }
 
     session_id_ = options.session_id;
+    recent_capture_id_ = options.recent_capture_id;
     hinstance_ = hinstance;
     d2d_shared_ = d2d_shared;
     ocr_manager_ = std::move(ocr_manager);
     on_close_ = std::move(on_close);
+    on_privacy_sync_ = std::move(on_privacy_sync);
+    alive_flag_ = std::make_shared<bool>(true);
     image_bgra_ = std::move(options.bgra_pixels);
     img_w_ = options.image_width;
     img_h_ = options.image_height;
@@ -127,6 +131,9 @@ void LiveStickyWindow::JoinWorkers() noexcept {
 }
 
 void LiveStickyWindow::Destroy() noexcept {
+    if (alive_flag_) {
+        *alive_flag_ = false;
+    }
     CancelInlineTextInput();
     JoinWorkers();
     if (hwnd_.IsValid()) {
@@ -358,7 +365,10 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
             if (drawing_annotation_) {
                 drawing_annotation_ = false;
                 if (::GetCapture() == hwnd) ::ReleaseCapture();
-                (void)annotations_.CommitDraft();
+                const AnnotationTool draft_tool = annotations_.HasDraft() ? annotations_.Draft().tool : AnnotationTool::kNone;
+                if (annotations_.CommitDraft()) {
+                    OnAnnotationsMutated(IsPrivacyAnnotationTool(draft_tool));
+                }
                 Render();
                 return 0;
             }
@@ -405,7 +415,7 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
                 case ToolbarBtn::kAnnotMosaic: SetActiveAnnotationTool(AnnotationTool::kMosaic); break;
                 case ToolbarBtn::kAnnotRedact: SetActiveAnnotationTool(AnnotationTool::kRedact); break;
                 case ToolbarBtn::kAnnotUndo:
-                    if (annotations_.Undo()) Render();
+                    if (UndoLastAnnotation()) Render();
                     break;
                 case ToolbarBtn::kCopyAction:
                     CopySelectedTextOrImage();
@@ -465,8 +475,8 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
                 return 0;
             }
             if ((::GetKeyState(VK_CONTROL) & 0x8000) != 0) {
-                if (wparam == 'Z' && annotations_.Undo()) { Render(); return 0; }
-                if (wparam == 'Y' && annotations_.Redo()) { Render(); return 0; }
+                if (wparam == 'Z' && UndoLastAnnotation()) { Render(); return 0; }
+                if (wparam == 'Y' && RedoLastAnnotation()) { Render(); return 0; }
                 if (wparam == 'C') { CopySelectedTextOrImage(); return 0; }
                 if (wparam == 'S') { SaveAnnotatedImageToPngFile(); return 0; }
                 if (wparam == 'A') { SelectAllOcrText(); return 0; }

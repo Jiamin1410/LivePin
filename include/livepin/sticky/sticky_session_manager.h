@@ -29,6 +29,7 @@ public:
     static constexpr UINT kMsgDeferredCloseSticky = WM_APP + 0x420;
 
     using StateChangedCallback = std::function<void(size_t active_count)>;
+    using PrivacySyncCallback = LiveStickyWindow::PrivacySyncCallback;
 
     StickySessionManager() = default;
     ~StickySessionManager() noexcept;
@@ -42,6 +43,7 @@ public:
     void Shutdown() noexcept;
 
     void SetStateChangedCallback(StateChangedCallback callback);
+    void SetPrivacySyncCallback(PrivacySyncCallback callback);
 
     Result<uint32_t> CreateFromRegion(
         const SelectionOutcome& selection,
@@ -52,7 +54,8 @@ public:
         std::vector<uint8_t> bgra_pixels,
         int32_t width,
         int32_t height,
-        const AppConfig& app_config);
+        const AppConfig& app_config,
+        uint32_t recent_capture_id = 0);
 
     void CloseSession(uint32_t session_id) noexcept;
     void CloseAllSessions() noexcept;
@@ -72,6 +75,7 @@ private:
     std::vector<std::unique_ptr<LiveStickyWindow>> sessions_;
     uint32_t next_session_id_ = 1;
     StateChangedCallback on_state_changed_;
+    PrivacySyncCallback on_privacy_sync_;
     bool all_hidden_ = false;
     bool initialized_ = false;
 };

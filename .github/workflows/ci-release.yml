@@ -31,7 +31,7 @@ jobs:
             mingw-w64-x86_64-cmake
             mingw-w64-x86_64-ninja
 
-      - name: Configure & Build Release (Ninja + MinGW-w64)
+      - name: Configure & Build Release (Ninja + MinGW-w64, Zero-Warning Gate)
         shell: msys2 {0}
         run: |
           gcc --version
@@ -40,14 +40,15 @@ jobs:
           cmake -S . -B build-release -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DLIVEPIN_BUILD_TESTS=ON \
-            -DLIVEPIN_WARNINGS_AS_ERRORS=OFF
+            -DLIVEPIN_WARNINGS_AS_ERRORS=ON
           cmake --build build-release --parallel
 
       - name: Run Headless Core & Algorithm CTest Suites
         shell: msys2 {0}
         run: |
-          ctest --test-dir build-release --output-on-failure \
-            -R "^(test_utf8|test_dpi_geometry|test_json_config|test_platform_raii|test_selector_model|test_pip_math|test_gif_encoder|test_sticky_core)$"
+          # Runs all CTest suites tagged "core" (pure algorithm/model/privacy/RAII tests).
+          # Suites tagged "integration" require interactive DWM composition, clipboard, or local PP-OCRv4 models.
+          ctest --test-dir build-release --output-on-failure -L core
 
       - name: Package Portable Release ZIP
         run: |

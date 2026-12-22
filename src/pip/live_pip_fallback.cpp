@@ -9,6 +9,9 @@
 #ifndef WDA_EXCLUDEFROMCAPTURE
 #define WDA_EXCLUDEFROMCAPTURE 0x00000011
 #endif
+#ifndef PW_RENDERFULLCONTENT
+#define PW_RENDERFULLCONTENT 0x00000002
+#endif
 
 namespace livepin {
 namespace {
@@ -19,6 +22,8 @@ constexpr UINT_PTR kPulseTimerId = 0x5203;
 constexpr UINT kFallbackFrameIntervalMs = 33;  // ~30 FPS low-overhead fallback
 constexpr UINT kWatchIntervalMs = 1000;        // 1 Hz low-CPU region change watch
 constexpr UINT kPulseIntervalMs = 240;         // Alert border flash interval
+constexpr int32_t kWatchSampleMaxDim = 128;    // Downsampled Smart Watch grid (<= 64 KB)
+constexpr UINT kWatchHungProbeTimeoutMs = 250; // Skip hung target windows cleanly
 
 }  // namespace
 
@@ -42,12 +47,177 @@ void LivePipWindow::StartOrStopWatchTimer() noexcept {
     }
     const bool want_watch = (watch_detector_.Mode() != PipWatchMode::kOff) && !frozen_ && !hidden_by_boss_key_;
     if (want_watch && !watch_timer_armed_) {
-        ::SetTimer(hwnd_.Get(), kWatchTimerId, kWatchIntervalMs, nullptr);
+        // Stagger initial phase across multiple watch windows so captures never bunch up.
+        const UINT initial_delay = 200u + static_cast<UINT>((session_id_ % 5u) * 180u);
+        ::SetTimer(hwnd_.Get(), kWatchTimerId, initial_delay, nullptr);
         watch_timer_armed_ = true;
+        watch_stagger_pending_ = true;
     } else if (!want_watch && watch_timer_armed_) {
         ::KillTimer(hwnd_.Get(), kWatchTimerId);
         watch_timer_armed_ = false;
+        watch_stagger_pending_ = false;
     }
+}
+
+void LivePipWindow::EnsureWatchWorkerStarted() noexcept {
+    if (watch_state_ && watch_thread_.IsValid()) {
+        return;
+    }
+    StopWatchWorker();
+
+    auto state = std::make_shared<WatchWorkerState>();
+    state->wake_event.Reset(::CreateEventW(nullptr, FALSE, FALSE, nullptr));
+    if (!state->wake_event.IsValid()) {
+        return;
+    }
+
+    auto* arg = new std::shared_ptr<WatchWorkerState>(state);
+    UniqueKernelHandle thread(::CreateThread(nullptr, 0, &LivePipWindow::WatchWorkerProc, arg, 0, nullptr));
+    if (!thread.IsValid()) {
+        delete arg;
+        return;
+    }
+    watch_state_ = std::move(state);
+    watch_thread_ = std::move(thread);
+}
+
+void LivePipWindow::StopWatchWorker() noexcept {
+    ++watch_generation_;
+    if (watch_state_) {
+        watch_state_->stop_requested.store(true, std::memory_order_release);
+        if (watch_state_->wake_event.IsValid()) {
+            ::SetEvent(watch_state_->wake_event.Get());
+        }
+    }
+    if (watch_thread_.IsValid()) {
+        // Idle worker exits in < 1ms; if blocked inside a hung target PrintWindow,
+        // cap wait at 80ms and safely detach (worker owns shared_ptr<WatchWorkerState>).
+        const DWORD wait_rc = ::WaitForSingleObject(watch_thread_.Get(), 80);
+        (void)wait_rc;
+        watch_thread_.Reset();
+    }
+    watch_state_.reset();
+}
+
+DWORD WINAPI LivePipWindow::WatchWorkerProc(LPVOID param) noexcept {
+    std::unique_ptr<std::shared_ptr<WatchWorkerState>> holder(
+        static_cast<std::shared_ptr<WatchWorkerState>*>(param));
+    if (!holder || !(*holder)) {
+        return 0;
+    }
+    std::shared_ptr<WatchWorkerState> state = std::move(*holder);
+
+    // Reusable GDI resources owned exclusively by this worker thread (zero per-tick churn).
+    UniqueMemoryDc mem_dc;
+    UniqueBitmap dib;
+    void* raw_bits = nullptr;
+    int32_t dib_w = 0;
+    int32_t dib_h = 0;
+
+    while (!state->stop_requested.load(std::memory_order_acquire)) {
+        const DWORD wait_rc = ::WaitForSingleObject(state->wake_event.Get(), INFINITE);
+        if (wait_rc != WAIT_OBJECT_0 || state->stop_requested.load(std::memory_order_acquire)) {
+            break;
+        }
+        if (!state->task_pending.exchange(false, std::memory_order_acq_rel)) {
+            state->busy.store(false, std::memory_order_release);
+            continue;
+        }
+
+        HWND src = nullptr;
+        HWND dst = nullptr;
+        NormalizedSubRect norm{};
+        uint64_t req_gen = 0;
+        {
+            ScopedSrwLock g(state->lock);
+            src = state->source_hwnd;
+            dst = state->target_hwnd;
+            norm = state->normalized_crop;
+            req_gen = state->request_generation;
+        }
+
+        bool produced = false;
+        int32_t sample_w = 0;
+        int32_t sample_h = 0;
+        std::vector<uint8_t> sample_bgra;
+
+        if (!state->stop_requested.load(std::memory_order_acquire) &&
+            src != nullptr && ::IsWindow(src) && !::IsIconic(src)) {
+            // Isolate hung/unresponsive target windows before invoking synchronous PrintWindow.
+            DWORD_PTR probe_res = 0;
+            const bool responsive =
+                (::IsHungAppWindow(src) == FALSE) &&
+                (::SendMessageTimeoutW(
+                    src, WM_NULL, 0, 0,
+                    SMTO_ABORTIFHUNG | SMTO_NORMAL,
+                    kWatchHungProbeTimeoutMs, &probe_res) != 0);
+
+            if (responsive && !state->stop_requested.load(std::memory_order_acquire)) {
+                RECT rc{};
+                if (::GetWindowRect(src, &rc)) {
+                    const int32_t fw = rc.right - rc.left;
+                    const int32_t fh = rc.bottom - rc.top;
+                    if (fw > 0 && fh > 0) {
+                        if (!mem_dc.IsValid() || !dib.IsValid() || dib_w != fw || dib_h != fh || raw_bits == nullptr) {
+                            ScopedWindowDc screen_dc(nullptr);
+                            if (screen_dc.IsValid()) {
+                                if (!mem_dc.IsValid()) {
+                                    mem_dc.Reset(::CreateCompatibleDC(screen_dc.Get()));
+                                }
+                                BITMAPINFO bmi{};
+                                bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                                bmi.bmiHeader.biWidth = fw;
+                                bmi.bmiHeader.biHeight = -fh;
+                                bmi.bmiHeader.biPlanes = 1;
+                                bmi.bmiHeader.biBitCount = 32;
+                                bmi.bmiHeader.biCompression = BI_RGB;
+                                void* bits = nullptr;
+                                dib.Reset(::CreateDIBSection(screen_dc.Get(), &bmi, DIB_RGB_COLORS, &bits, nullptr, 0));
+                                raw_bits = bits;
+                                dib_w = dib.IsValid() ? fw : 0;
+                                dib_h = dib.IsValid() ? fh : 0;
+                            }
+                        }
+
+                        if (mem_dc.IsValid() && dib.IsValid() && raw_bits != nullptr && dib_w == fw && dib_h == fh) {
+                            HGDIOBJ old_bmp = ::SelectObject(mem_dc.Get(), dib.Get());
+                            const BOOL printed = ::PrintWindow(src, mem_dc.Get(), PW_RENDERFULLCONTENT);
+                            ::SelectObject(mem_dc.Get(), old_bmp);
+                            ::GdiFlush();
+                            if (printed && !state->stop_requested.load(std::memory_order_acquire)) {
+                                const PhysicalRect crop = ResolveDwmSourceRectFromNormalized(norm, PhysicalSize{fw, fh});
+                                DownsampleBgraSubRect(
+                                    static_cast<const uint8_t*>(raw_bits),
+                                    fw, fh, fw * 4,
+                                    crop,
+                                    kWatchSampleMaxDim,
+                                    &sample_w, &sample_h, &sample_bgra);
+                                produced = (sample_w > 0 && sample_h > 0 && !sample_bgra.empty());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (produced && !state->stop_requested.load(std::memory_order_acquire)) {
+            {
+                ScopedSrwLock g(state->lock);
+                state->has_result = true;
+                state->result_generation = req_gen;
+                state->sample_w = sample_w;
+                state->sample_h = sample_h;
+                state->sample_bgra = std::move(sample_bgra);
+            }
+            state->busy.store(false, std::memory_order_release);
+            if (dst != nullptr && ::IsWindow(dst)) {
+                ::PostMessageW(dst, kMsgWatchSampleReady, 0, 0);
+            }
+        } else {
+            state->busy.store(false, std::memory_order_release);
+        }
+    }
+    return 0;
 }
 
 void LivePipWindow::TriggerAlertBorderPulse() noexcept {
@@ -61,26 +231,21 @@ void LivePipWindow::TriggerAlertBorderPulse() noexcept {
     }
 }
 
-void LivePipWindow::RunWatchTick() noexcept {
+void LivePipWindow::ProcessWatchSample(int32_t width, int32_t height, std::vector<uint8_t> sample_bgra) noexcept {
     if (watch_detector_.Mode() == PipWatchMode::kOff || frozen_ || hidden_by_boss_key_ ||
-        source_state_ != PipSourceState::kActive) {
+        source_state_ != PipSourceState::kActive ||
+        width <= 0 || height <= 0 || sample_bgra.empty()) {
         return;
     }
-    PipFrameSnapshot snap{};
-    // Disable screen fallback for watch ticks so occluded windows never false-trigger on overlapping apps
-    if (!CaptureCurrentFrameBgra(&snap, false) || snap.bgra_pixels.empty() ||
-        snap.width <= 0 || snap.height <= 0) {
-        return;
-    }
-    if (watch_prev_size_.width == snap.width &&
-        watch_prev_size_.height == snap.height &&
-        watch_prev_pixels_.size() == snap.bgra_pixels.size()) {
+    if (watch_prev_size_.width == width &&
+        watch_prev_size_.height == height &&
+        watch_prev_pixels_.size() == sample_bgra.size()) {
         const double ratio = ComputeBgraRegionChangeRatio(
             watch_prev_pixels_.data(),
-            snap.bgra_pixels.data(),
-            snap.width,
-            snap.height,
-            snap.width * 4);
+            sample_bgra.data(),
+            width,
+            height,
+            width * 4);
         const RegionWatchEvent ev = watch_detector_.OnFrameDiff(ratio, ::GetTickCount64());
         if (ev != RegionWatchEvent::kNone) {
             TriggerAlertBorderPulse();
@@ -89,8 +254,87 @@ void LivePipWindow::RunWatchTick() noexcept {
             }
         }
     }
-    watch_prev_size_ = PhysicalSize{snap.width, snap.height};
-    watch_prev_pixels_ = std::move(snap.bgra_pixels);
+    watch_prev_size_ = PhysicalSize{width, height};
+    watch_prev_pixels_ = std::move(sample_bgra);
+}
+
+void LivePipWindow::HandleWatchSampleReady() noexcept {
+    if (!watch_state_) {
+        return;
+    }
+    bool has_result = false;
+    uint64_t result_gen = 0;
+    int32_t sw = 0;
+    int32_t sh = 0;
+    std::vector<uint8_t> sample;
+    {
+        ScopedSrwLock g(watch_state_->lock);
+        has_result = watch_state_->has_result;
+        result_gen = watch_state_->result_generation;
+        if (has_result) {
+            sw = watch_state_->sample_w;
+            sh = watch_state_->sample_h;
+            sample = std::move(watch_state_->sample_bgra);
+            watch_state_->has_result = false;
+        }
+    }
+    if (!has_result || result_gen != watch_generation_) {
+        return;
+    }
+    ProcessWatchSample(sw, sh, std::move(sample));
+}
+
+void LivePipWindow::RunWatchTick() noexcept {
+    if (watch_stagger_pending_ && hwnd_.IsValid()) {
+        watch_stagger_pending_ = false;
+        ::SetTimer(hwnd_.Get(), kWatchTimerId, kWatchIntervalMs, nullptr);
+    }
+    if (watch_detector_.Mode() == PipWatchMode::kOff || frozen_ || hidden_by_boss_key_ ||
+        source_state_ != PipSourceState::kActive) {
+        return;
+    }
+
+    // Fixed screen capture mode already has the cropped frame in RAM; downsample directly.
+    if (mode_ == PipProjectionMode::kFixedScreenCapture) {
+        if (fallback_pixels_ != nullptr &&
+            fallback_bmp_size_.width > 0 && fallback_bmp_size_.height > 0) {
+            int32_t sw = 0;
+            int32_t sh = 0;
+            std::vector<uint8_t> sample;
+            DownsampleBgraSubRect(
+                fallback_pixels_,
+                fallback_bmp_size_.width,
+                fallback_bmp_size_.height,
+                fallback_bmp_size_.width * 4,
+                PhysicalRect{0, 0, fallback_bmp_size_.width, fallback_bmp_size_.height},
+                kWatchSampleMaxDim,
+                &sw, &sh, &sample);
+            ProcessWatchSample(sw, sh, std::move(sample));
+        }
+        return;
+    }
+
+    // DWM window thumbnail mode: dispatch non-blocking async capture to worker thread.
+    if (source_hwnd_ == nullptr || !::IsWindow(source_hwnd_) || ::IsIconic(source_hwnd_)) {
+        return;
+    }
+    EnsureWatchWorkerStarted();
+    if (!watch_state_) {
+        return;
+    }
+    // Skip tick if previous capture is still in flight (prevents task pile-up).
+    if (watch_state_->busy.exchange(true, std::memory_order_acq_rel)) {
+        return;
+    }
+    {
+        ScopedSrwLock g(watch_state_->lock);
+        watch_state_->source_hwnd = source_hwnd_;
+        watch_state_->target_hwnd = hwnd_.Get();
+        watch_state_->normalized_crop = normalized_crop_;
+        watch_state_->request_generation = watch_generation_;
+    }
+    watch_state_->task_pending.store(true, std::memory_order_release);
+    ::SetEvent(watch_state_->wake_event.Get());
 }
 
 void LivePipWindow::ActivateFallbackSurface(const PhysicalRect& bounds) noexcept {

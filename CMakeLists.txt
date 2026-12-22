@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 
 project(
     LivePin
-    VERSION 1.7.0
+    VERSION 1.7.1
     DESCRIPTION "High-Performance Native Dynamic Screen Productivity Utility for Windows"
     LANGUAGES C CXX
 )
@@ -282,7 +282,7 @@ target_link_libraries(
 if(LIVEPIN_BUILD_TESTS)
     enable_testing()
 
-    function(livepin_add_test target_name source_file)
+    function(livepin_add_test target_name source_file test_label)
         add_executable(${target_name} ${source_file})
         target_include_directories(
             ${target_name}
@@ -302,21 +302,22 @@ if(LIVEPIN_BUILD_TESTS)
                 livepin_build_flags
         )
         add_test(NAME ${target_name} COMMAND ${target_name})
+        set_tests_properties(${target_name} PROPERTIES LABELS "${test_label}")
     endfunction()
 
-    livepin_add_test(test_utf8 tests/test_utf8.cpp)
-    livepin_add_test(test_dpi_geometry tests/test_dpi_geometry.cpp)
-    livepin_add_test(test_json_config tests/test_json_config.cpp)
-    livepin_add_test(test_platform_raii tests/test_platform_raii.cpp)
-    livepin_add_test(test_selector_model tests/test_selector_model.cpp)
-    livepin_add_test(test_selector_overlay tests/test_selector_overlay.cpp)
-    livepin_add_test(test_pip_math tests/test_pip_math.cpp)
-    livepin_add_test(test_pip_lifecycle tests/test_pip_lifecycle.cpp)
-    livepin_add_test(test_gif_encoder tests/test_gif_encoder.cpp)
-    livepin_add_test(test_gif_pipeline tests/test_gif_pipeline.cpp)
-    livepin_add_test(test_sticky_core tests/test_sticky_core.cpp)
-    livepin_add_test(test_sticky_runtime tests/test_sticky_runtime.cpp)
-    livepin_add_test(test_ocr_accuracy tests/test_ocr_accuracy.cpp)
+    livepin_add_test(test_utf8 tests/test_utf8.cpp core)
+    livepin_add_test(test_dpi_geometry tests/test_dpi_geometry.cpp core)
+    livepin_add_test(test_json_config tests/test_json_config.cpp core)
+    livepin_add_test(test_platform_raii tests/test_platform_raii.cpp core)
+    livepin_add_test(test_selector_model tests/test_selector_model.cpp core)
+    livepin_add_test(test_selector_overlay tests/test_selector_overlay.cpp integration)
+    livepin_add_test(test_pip_math tests/test_pip_math.cpp core)
+    livepin_add_test(test_pip_lifecycle tests/test_pip_lifecycle.cpp integration)
+    livepin_add_test(test_gif_encoder tests/test_gif_encoder.cpp core)
+    livepin_add_test(test_gif_pipeline tests/test_gif_pipeline.cpp integration)
+    livepin_add_test(test_sticky_core tests/test_sticky_core.cpp core)
+    livepin_add_test(test_sticky_runtime tests/test_sticky_runtime.cpp integration)
+    livepin_add_test(test_ocr_accuracy tests/test_ocr_accuracy.cpp integration)
 
     add_executable(test_m5_hardening tests/test_m5_hardening.cpp src/app/settings_window.cpp src/app/recent_captures_window.cpp)
     target_include_directories(
@@ -335,4 +336,5 @@ if(LIVEPIN_BUILD_TESTS)
             imm32
     )
     add_test(NAME test_m5_hardening COMMAND test_m5_hardening)
+    set_tests_properties(test_m5_hardening PROPERTIES LABELS "integration")
 endif()

@@ -308,6 +308,77 @@ void TestRecentCaptureStoreBudgetsAndEviction() {
     LP_EXPECT_EQ(byte_store.TotalBytes(), static_cast<size_t>(0));
     LP_EXPECT_EQ(byte_store.Push("11:00:04", "复制", {0, 0, 16, 8}, 16, 8, make_buf(16, 8, 4u)), 0u);
     LP_EXPECT_TRUE(byte_store.Empty());
+
+    // 4. Oversized single capture (> byte budget) still retains the newest capture safely
+    livepin::RecentCaptureStore tight_store(10u, 1024u);
+    const uint32_t big_id = tight_store.Push("11:05:00", "贴纸", {0, 0, 32, 32}, 32, 32, make_buf(32, 32, 99u));
+    LP_EXPECT_TRUE(big_id != 0u);
+    LP_EXPECT_EQ(tight_store.Count(), static_cast<size_t>(1));
+    LP_EXPECT_EQ(tight_store.TotalBytes(), static_cast<size_t>(32u * 32u * 4u));
+}
+
+void TestPrivacyRedactionAndHistorySync() {
+    // 1. Privacy tool classification & AnnotationDocument::HasPrivacyAnnotations tracking
+    LP_EXPECT_TRUE(livepin::IsPrivacyAnnotationTool(livepin::AnnotationTool::kMosaic));
+    LP_EXPECT_TRUE(livepin::IsPrivacyAnnotationTool(livepin::AnnotationTool::kRedact));
+    LP_EXPECT_FALSE(livepin::IsPrivacyAnnotationTool(livepin::AnnotationTool::kRect));
+    LP_EXPECT_FALSE(livepin::IsPrivacyAnnotationTool(livepin::AnnotationTool::kArrow));
+    LP_EXPECT_FALSE(livepin::IsPrivacyAnnotationTool(livepin::AnnotationTool::kBrush));
+    LP_EXPECT_FALSE(livepin::IsPrivacyAnnotationTool(livepin::AnnotationTool::kText));
+
+    livepin::AnnotationDocument doc;
+    LP_EXPECT_FALSE(doc.HasPrivacyAnnotations());
+
+    livepin::AnnotationItem rect{};
+    rect.tool = livepin::AnnotationTool::kRect;
+    rect.start = {0.0f, 0.0f};
+    rect.end = {20.0f, 20.0f};
+    doc.AddItem(rect);
+    LP_EXPECT_FALSE(doc.HasPrivacyAnnotations());
+
+    livepin::AnnotationItem redact{};
+    redact.tool = livepin::AnnotationTool::kRedact;
+    redact.color = livepin::AnnotationColor{17, 24, 39, 255};
+    redact.start = {4.0f, 4.0f};
+    redact.end = {16.0f, 16.0f};
+    doc.AddItem(redact);
+    LP_EXPECT_TRUE(doc.HasPrivacyAnnotations());
+
+    LP_EXPECT_TRUE(doc.Undo());
+    LP_EXPECT_FALSE(doc.HasPrivacyAnnotations());
+    LP_EXPECT_TRUE(doc.Redo());
+    LP_EXPECT_TRUE(doc.HasPrivacyAnnotations());
+
+    // 2. ApplyPrivacyAnnotationsToBgra redacts sensitive pixels & syncs into RecentCaptureStore
+    const int32_t W = 24, H = 24;
+    std::vector<uint8_t> raw_img(static_cast<size_t>(W) * static_cast<size_t>(H) * 4u, 250u);
+    livepin::RecentCaptureStore store(5u, 1024u * 1024u);
+    const uint32_t cid = store.Push("12:00:00", "贴纸", {0, 0, W, H}, W, H, raw_img);
+    LP_EXPECT_TRUE(cid != 0u);
+
+    std::vector<uint8_t> masked = raw_img;
+    livepin::ApplyPrivacyAnnotationsToBgra(masked.data(), W, H, W * 4, doc.Items());
+    LP_EXPECT_TRUE(store.UpdatePixelsById(cid, W, H, std::move(masked)));
+    LP_EXPECT_EQ(store.TotalBytes(), static_cast<size_t>(W) * static_cast<size_t>(H) * 4u);
+
+    // Restoring from history must see redacted RGB(17, 24, 39) inside [4..16), original 250 outside
+    const livepin::RecentCaptureItem* restored = store.FindById(cid);
+    LP_EXPECT_TRUE(restored != nullptr);
+    if (restored != nullptr) {
+        const uint8_t* inside = &restored->bgra_pixels[(10u * static_cast<size_t>(W) + 10u) * 4u];
+        LP_EXPECT_EQ(inside[0], static_cast<uint8_t>(39));
+        LP_EXPECT_EQ(inside[1], static_cast<uint8_t>(24));
+        LP_EXPECT_EQ(inside[2], static_cast<uint8_t>(17));
+        LP_EXPECT_EQ(inside[3], static_cast<uint8_t>(255));
+
+        const uint8_t* outside = &restored->bgra_pixels[(1u * static_cast<size_t>(W) + 1u) * 4u];
+        LP_EXPECT_EQ(outside[0], static_cast<uint8_t>(250));
+    }
+
+    // Invalid id / undersized buffer updates fail safely without corrupting TotalBytes
+    LP_EXPECT_FALSE(store.UpdatePixelsById(99999u, W, H, raw_img));
+    LP_EXPECT_FALSE(store.UpdatePixelsById(cid, W, H, std::vector<uint8_t>(4u, 0u)));
+    LP_EXPECT_EQ(store.TotalBytes(), static_cast<size_t>(W) * static_cast<size_t>(H) * 4u);
 }
 
 }  // namespace
@@ -319,5 +390,6 @@ int main() {
     TestPpOcrPostProcessAndCtcDecoder();
     TestVectorAnnotationModelAndUndoRedo();
     TestRecentCaptureStoreBudgetsAndEviction();
+    TestPrivacyRedactionAndHistorySync();
     return livepin_test::FinalizeSuite("test_sticky_core");
 }

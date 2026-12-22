@@ -179,7 +179,68 @@ void TestStickyClipboardAndLifecycleZeroLeak() {
     }
     ocr->Unload();
 
-    // 5. Verify native WIC PNG export writes a valid PNG signature
+    // 5. Privacy redaction fail-closed export & history sync regression gate
+    {
+        // 5a. If D2D factory is unavailable while redaction exists, BakeAnnotatedImageBgra MUST fail closed
+        // and return an empty buffer instead of leaking raw unredacted pixels.
+        livepin::LiveStickyWindow no_d2d_win;
+        livepin::StickyCreateOptions opt{};
+        opt.session_id = 2001;
+        opt.source_rect = {100, 100, 80, 60};
+        opt.image_width = 80;
+        opt.image_height = 60;
+        opt.bgra_pixels.assign(80u * 60u * 4u, 240u);
+        LP_EXPECT_TRUE(no_d2d_win.Create(hi, nullptr, ocr, std::move(opt), nullptr).ok());
+
+        livepin::AnnotationItem redact{};
+        redact.tool = livepin::AnnotationTool::kRedact;
+        redact.color = livepin::AnnotationColor{17, 24, 39, 255};
+        redact.start = {0.0f, 0.0f};
+        redact.end = {40.0f, 40.0f};
+        no_d2d_win.AddAnnotation(redact);
+
+        std::vector<uint8_t> leaked_guard(16u, 77u);
+        LP_EXPECT_FALSE(no_d2d_win.BakeAnnotatedImageBgra(&leaked_guard));
+        LP_EXPECT_TRUE(leaked_guard.empty());
+        no_d2d_win.Destroy();
+
+        // 5b. With valid D2D & PrivacySyncCallback, adding a redaction syncs redacted pixels to history
+        // AND bakes the opaque redaction bar into exported BGRA.
+        uint32_t synced_id = 0;
+        std::vector<uint8_t> synced_bgra;
+        livepin::LiveStickyWindow redact_win;
+        livepin::StickyCreateOptions opt2{};
+        opt2.session_id = 2002;
+        opt2.recent_capture_id = 42;
+        opt2.source_rect = {120, 120, 80, 60};
+        opt2.image_width = 80;
+        opt2.image_height = 60;
+        opt2.bgra_pixels.assign(80u * 60u * 4u, 240u);
+        LP_EXPECT_TRUE(redact_win.Create(
+            hi, &d2d, ocr, std::move(opt2), nullptr,
+            [&](uint32_t cid, int32_t /*w*/, int32_t /*h*/, std::vector<uint8_t> px) {
+                synced_id = cid;
+                synced_bgra = std::move(px);
+            }).ok());
+        redact_win.AddAnnotation(redact);
+        LP_EXPECT_EQ(synced_id, 42u);
+        LP_EXPECT_EQ(synced_bgra.size(), static_cast<size_t>(80u * 60u * 4u));
+        const uint8_t* sp = &synced_bgra[(10u * 80u + 10u) * 4u];
+        LP_EXPECT_EQ(sp[0], static_cast<uint8_t>(39));
+        LP_EXPECT_EQ(sp[1], static_cast<uint8_t>(24));
+        LP_EXPECT_EQ(sp[2], static_cast<uint8_t>(17));
+
+        std::vector<uint8_t> baked;
+        LP_EXPECT_TRUE(redact_win.BakeAnnotatedImageBgra(&baked));
+        LP_EXPECT_EQ(baked.size(), static_cast<size_t>(80u * 60u * 4u));
+        const uint8_t* bp = &baked[(10u * 80u + 10u) * 4u];
+        LP_EXPECT_EQ(bp[0], static_cast<uint8_t>(39));
+        LP_EXPECT_EQ(bp[1], static_cast<uint8_t>(24));
+        LP_EXPECT_EQ(bp[2], static_cast<uint8_t>(17));
+        redact_win.Destroy();
+    }
+
+    // 6. Verify native WIC PNG export writes a valid PNG signature
     wchar_t tmp_dir[MAX_PATH]{};
     const DWORD n = ::GetTempPathW(MAX_PATH, tmp_dir);
     LP_EXPECT_TRUE(n > 0 && n < MAX_PATH);

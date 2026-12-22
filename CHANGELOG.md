@@ -4,6 +4,18 @@ All notable changes to **Project 001 (`LivePin`)** are documented in this file.
 
 ---
 
+## [1.7.1] — 2026-12-22 (Privacy Redaction Hardening, Async Smart Watch & CI Gate Fixes)
+
+### Fixed
+- **Privacy Redaction Fail-Closed Export, OCR Masking & History Sync**:
+  - `LiveStickyWindow::BakeAnnotatedImageBgra` now fails closed whenever annotations exist and Direct2D baking is unavailable or fails — never falling back to raw unredacted pixels — and shows an explicit cancellation status banner on Copy/Save.
+  - Applying, undoing, redoing, or clearing privacy annotations (`kMosaic` / `kRedact`) immediately invalidates cached/in-flight OCR state and synchronizes the masked pixels into `RecentCaptureStore::UpdatePixelsById` so restoring from history never re-exposes redacted content; OCR inference also masks privacy regions before recognizing text.
+- **Non-Blocking Async Smart Watch Worker**: moved `LivePipWindow` Smart Watch `PrintWindow` capture off the UI thread onto a detached-safe `std::shared_ptr<WatchWorkerState>` background thread with `IsHungAppWindow` / `SendMessageTimeoutW` hung-window isolation, reusable worker GDI DIB buffers, in-flight pile-up guard, staggered initial timers across multiple watch windows, and 128px downsampled diffing (`DownsampleBgraSubRect`).
+- **Modal Save Dialog Lifetime Safety**: `Application::HandleRecentCaptureAction` now snapshots owned image data before invoking modal `GetSaveFileNameW`, preventing dangling vector-element pointers if history mutates during the dialog; `LiveStickyWindow::SaveAnnotatedImageToPngFile` guards post-dialog status updates with a lifetime token.
+- **CI Zero-Warning Gate & Benchmark Script**: enabled `-DLIVEPIN_WARNINGS_AS_ERRORS=ON` and CTest label-based `core` verification (`ctest -L core`) in `.github/workflows/ci-release.yml`, fixed the OCR summary regex in `tools/benchmark.ps1` (`=== Summary: ... ===`), and clarified the `32 MB` recent-captures memory budget wording in both READMEs.
+
+---
+
 ## [1.7.0] — 2026-12-22 (Open-Source Release Engineering, CI/CD, Benchmark & Lightbox Preview)
 
 ### Added

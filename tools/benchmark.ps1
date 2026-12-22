@@ -60,9 +60,16 @@ if (Test-Path $benchLog) {
 # 3. Run OCR accuracy benchmark if available
 $ocrSummary = ""
 if (Test-Path $OcrTest) {
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
     $ocrOut = & $OcrTest 2>&1 | Out-String
-    $m = [regex]::Match($ocrOut, 'OVERALL[^\r\n]*')
-    if ($m.Success) { $ocrSummary = $m.Value.Trim() }
+    $ocrExit = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
+    $m = [regex]::Match($ocrOut, '===\s*Summary:\s*([^\r\n]+?)\s*===')
+    if ($m.Success) {
+        $ocrSummary = $m.Groups[1].Value.Trim()
+        if ($ocrExit -ne 0) { $ocrSummary += " (partial / models missing)" }
+    }
 }
 
 Remove-Item -Recurse -Force $tmpDir -ErrorAction SilentlyContinue

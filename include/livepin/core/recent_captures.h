@@ -46,6 +46,11 @@ public:
         int32_t height,
         std::vector<uint8_t> bgra_pixels);
 
+    bool UpdatePixelsById(
+        uint32_t id,
+        int32_t width,
+        int32_t height,
+        std::vector<uint8_t> bgra_pixels) noexcept;
     bool RemoveById(uint32_t id) noexcept;
     void Clear() noexcept;
 
