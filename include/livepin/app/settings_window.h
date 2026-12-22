@@ -59,8 +59,6 @@ private:
     void BuildControls() noexcept;
     void PopulateFromConfig(const AppConfig& cfg) noexcept;
     bool CollectAndValidate(AppConfig* out_cfg, std::wstring* err_msg) const;
-    void ApplyTranslationPreset(int preset_id) noexcept;
-    void ToggleKeyVisibility() noexcept;
 
     HINSTANCE hinstance_ = nullptr;
     UniqueHwnd hwnd_;
@@ -69,7 +67,6 @@ private:
     uint32_t dpi_ = 96;
     AppConfig initial_config_ = AppConfig::WithDefaults();
     ApplyCallback on_apply_;
-    bool show_api_key_ = false;
 };
 
 }  // namespace livepin

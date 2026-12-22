@@ -4,11 +4,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 #include "livepin/core/pip_math.h"
 #include "livepin/core/utf8.h"
 #include "livepin/platform/win32_dpi.h"
-#include "livepin/sticky/sticky_clipboard.h"
 
 namespace livepin {
 namespace {
@@ -69,7 +69,6 @@ Status LiveStickyWindow::Create(
     img_w_ = options.image_width;
     img_h_ = options.image_height;
     snap_threshold_px_ = std::clamp(options.snap_threshold_px, 0, 64);
-    translation_cfg_ = std::move(options.translation_config);
     scale_ = 1.0f;
     opacity_percent_ = 100;
     cancel_workers_.store(false, std::memory_order_relaxed);
@@ -80,7 +79,7 @@ Status LiveStickyWindow::Create(
     const PhysicalRect wa = (mi >= 0) ? monitors[static_cast<size_t>(mi)].work_area : PhysicalRect{};
 
     const int32_t tb_h = static_cast<int32_t>(std::lround(ScaleDip(static_cast<float>(kToolbarHeightDip))));
-    const int32_t min_w = static_cast<int32_t>(std::lround(ScaleDip(104.0f)));
+    const int32_t min_w = static_cast<int32_t>(std::lround(ScaleDip(114.0f)));
     const int32_t win_w = std::max(min_w, img_w_ + kFramePadPx * 2);
     const int32_t win_h = std::max<int32_t>(64, img_h_ + kFramePadPx * 2 + tb_h);
 
@@ -113,10 +112,6 @@ void LiveStickyWindow::JoinWorkers() noexcept {
     if (ocr_thread_.IsValid()) {
         ::WaitForSingleObject(ocr_thread_.Get(), 5000);
         ocr_thread_.Reset();
-    }
-    if (trans_thread_.IsValid()) {
-        ::WaitForSingleObject(trans_thread_.Get(), 15000);
-        trans_thread_.Reset();
     }
 }
 
@@ -175,33 +170,19 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
             if (res.ok()) {
                 ocr_doc_ = res.TakeValue();
                 ocr_ready_ = true;
-                const PendingOcrAction act = pending_action_;
-                pending_action_ = PendingOcrAction::kNone;
-                ExecutePostOcrAction(act);
-            } else {
-                pending_action_ = PendingOcrAction::kNone;
-                ShowBannerStatus(Utf8ToWideLossy(res.status().message), 3000);
-            }
-            return 0;
-        }
-
-        case kMsgTranslationCompleted: {
-            translation_running_ = false;
-            Result<std::vector<std::string>> res = Result<std::vector<std::string>>::Err(ErrorCode::kNotFound, "");
-            {
-                ScopedSrwLock g(result_lock_);
-                res = std::move(async_trans_result_);
-            }
-            if (res.ok()) {
-                const auto& translated = res.value();
-                for (size_t i = 0; i < paragraphs_.size() && i < translated.size(); ++i) {
-                    paragraphs_[i].translated_text = translated[i];
+                if (ocr_doc_.Empty()) {
+                    ShowBannerStatus(L"\u672A\u5728\u8D34\u7EB8\u4E2D\u68C0\u6D4B\u5230\u6587\u5B57");
+                } else {
+                    live_text_active_ = true;
+                    wchar_t msg_buf[96]{};
+                    std::swprintf(
+                        msg_buf, 96,
+                        L"\u2713 \u5DF2\u8BC6\u522B %u \u884C\u6587\u5B57 (%.0f ms)\uFF0C\u8BF7\u5212\u9009\u540E Ctrl+C \u590D\u5236",
+                        static_cast<unsigned>(ocr_doc_.lines.size()), ocr_doc_.elapsed_ms);
+                    ShowBannerStatus(msg_buf, 2400);
                 }
-                translation_ready_ = true;
-                show_translation_ = true;
-                ShowBannerStatus(L"\u2713 \u7FFB\u8BD1\u5B8C\u6210 (\u6309\u4F4F\u7A7A\u683C\u952E\u900F\u89C6\u539F\u6587)", 2400);
             } else {
-                ShowBannerStatus(Utf8ToWideLossy(res.status().message), 3500);
+                ShowBannerStatus(Utf8ToWideLossy(res.status().message), 3000);
             }
             return 0;
         }
@@ -216,7 +197,7 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
                     return TRUE;
                 }
                 float ix = 0.0f, iy = 0.0f;
-                if (live_text_active_ && ocr_ready_ && (!show_translation_ || peek_original_) &&
+                if (live_text_active_ && ocr_ready_ &&
                     ScreenToImageCoords(pt.x, pt.y, &ix, &iy) && IsPointOverOcrText(ocr_doc_, ix, iy)) {
                     ::SetCursor(::LoadCursorW(nullptr, IDC_IBEAM));
                     return TRUE;
@@ -232,8 +213,7 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
             if (HitTestToolbar(pt) != ToolbarBtn::kNone) return 0;
 
             float ix = 0.0f, iy = 0.0f;
-            if (live_text_active_ && ocr_ready_ && (!show_translation_ || peek_original_) &&
-                ScreenToImageCoords(pt.x, pt.y, &ix, &iy)) {
+            if (live_text_active_ && ocr_ready_ && ScreenToImageCoords(pt.x, pt.y, &ix, &iy)) {
                 const TextCaret hit = HitTestOcrCaret(ocr_doc_, ix, iy, false);
                 if (hit.IsValid()) {
                     selecting_text_ = true;
@@ -292,6 +272,7 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
             if (selecting_text_) {
                 selecting_text_ = false;
                 if (::GetCapture() == hwnd) ::ReleaseCapture();
+                Render();
                 return 0;
             }
             if (dragging_window_) {
@@ -300,40 +281,23 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
                 return 0;
             }
             switch (HitTestToolbar(pt)) {
-                case ToolbarBtn::kLiveText:
+                case ToolbarBtn::kExtractText:
                     if (ocr_ready_ && live_text_active_) {
                         live_text_active_ = false;
                         selection_.Clear();
                         Render();
                     } else {
-                        TriggerOcrAndThen(PendingOcrAction::kEnableLiveText);
+                        TriggerTextExtraction();
                     }
                     break;
-                case ToolbarBtn::kCopyAllText: TriggerOcrAndThen(PendingOcrAction::kCopyAllText); break;
-                case ToolbarBtn::kTableExcel: TriggerOcrAndThen(PendingOcrAction::kTableExcel); break;
-                case ToolbarBtn::kTableMarkdown: TriggerOcrAndThen(PendingOcrAction::kTableMarkdown); break;
-                case ToolbarBtn::kTranslate: TriggerOcrAndThen(PendingOcrAction::kTranslate); break;
-                case ToolbarBtn::kBilingualDrawer:
-                    show_drawer_ = !show_drawer_;
-                    ResizeWindowForLayout(
-                        static_cast<int32_t>(std::lround(static_cast<double>(img_w_) * scale_)),
-                        static_cast<int32_t>(std::lround(static_cast<double>(img_h_) * scale_)));
-                    break;
-                case ToolbarBtn::kCopyImage:
-                    if (WriteStickyImageToClipboard(hwnd, image_bgra_.data(), img_w_, img_h_, img_w_ * 4).ok()) {
-                        ShowBannerStatus(L"\u2713 \u5DF2\u590D\u5236\u9AD8\u6E05\u539F\u56FE");
-                    }
+                case ToolbarBtn::kCopySelection:
+                    CopySelectedText();
                     break;
                 case ToolbarBtn::kClose:
                     if (on_close_) on_close_(session_id_, false);
                     break;
-                case ToolbarBtn::kMore: {
-                    POINT spt = pt;
-                    ::ClientToScreen(hwnd, &spt);
-                    ShowContextMenu(spt);
+                default:
                     break;
-                }
-                default: break;
             }
             return 0;
         }
@@ -371,24 +335,12 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
                 on_close_(session_id_, false);
                 return 0;
             }
-            if (wparam == VK_SPACE && translation_ready_ && show_translation_ && !peek_original_) {
-                peek_original_ = true;
-                Render();
-                return 0;
-            }
-            if (wparam == 'T') {
-                TriggerOcrAndThen(PendingOcrAction::kTranslate);
-                return 0;
-            }
             if (wparam == 'C' && (::GetKeyState(VK_CONTROL) & 0x8000) != 0) {
-                CopySelectionOrImage();
+                CopySelectedText();
                 return 0;
             }
-            if (wparam == 'A' && (::GetKeyState(VK_CONTROL) & 0x8000) != 0 && live_text_active_ && ocr_ready_ && !ocr_doc_.Empty()) {
-                selection_.anchor = TextCaret{0, 0};
-                const int32_t last_l = static_cast<int32_t>(ocr_doc_.lines.size()) - 1;
-                selection_.focus = TextCaret{last_l, static_cast<int32_t>(ocr_doc_.lines[static_cast<size_t>(last_l)].text.size())};
-                Render();
+            if (wparam == 'A' && (::GetKeyState(VK_CONTROL) & 0x8000) != 0) {
+                SelectAllOcrText();
                 return 0;
             }
             if (wparam == '0') {
@@ -400,18 +352,22 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
             }
             break;
 
-        case WM_KEYUP:
-            if (wparam == VK_SPACE && peek_original_) {
-                peek_original_ = false;
-                Render();
-                return 0;
+        case WM_DPICHANGED: {
+            dpi_ = HIWORD(wparam);
+            const auto* suggested = reinterpret_cast<const RECT*>(lparam);
+            if (suggested != nullptr) {
+                ::SetWindowPos(
+                    hwnd, HWND_TOPMOST,
+                    suggested->left, suggested->top,
+                    suggested->right - suggested->left, suggested->bottom - suggested->top,
+                    SWP_NOACTIVATE);
             }
-            break;
+            Render();
+            return 0;
+        }
 
-        case WM_DESTROY:
-            if (hwnd_.Get() == hwnd) {
-                (void)hwnd_.Release();
-            }
+        case WM_CLOSE:
+            if (on_close_) on_close_(session_id_, false);
             return 0;
 
         default:

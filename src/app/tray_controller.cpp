@@ -249,7 +249,7 @@ void TrayController::ShowContextMenu() noexcept {
     }
 
     const std::wstring lbl_select = BuildMenuLabel(L"智能框选", HotkeyAction::kRegionSelect, hotkey_entries_);
-    const std::wstring lbl_sticky = BuildMenuLabel(L"活贴纸截图 (OCR/表格/翻译)", HotkeyAction::kLiveSticky, hotkey_entries_);
+    const std::wstring lbl_sticky = BuildMenuLabel(L"截图识字 (贴纸提取文字)", HotkeyAction::kLiveSticky, hotkey_entries_);
     const std::wstring lbl_pip = BuildMenuLabel(L"局部画中画置顶 (Live PiP)", HotkeyAction::kLivePip, hotkey_entries_);
     const std::wstring lbl_gif = BuildMenuLabel(L"极速框选录 GIF", HotkeyAction::kInstantGif, hotkey_entries_);
 

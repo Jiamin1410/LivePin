@@ -95,24 +95,9 @@ void TestStickyClipboardAndLifecycleZeroLeak() {
         0, 0, 10, 10, nullptr, nullptr, hi, nullptr));
     LP_EXPECT_TRUE(host.IsValid());
 
-    // 1. Clipboard image, text, and table formats
-    std::vector<uint8_t> img(64u * 48u * 4u, 200u);
-    LP_EXPECT_TRUE(livepin::WriteStickyImageToClipboard(host.Get(), img.data(), 64, 48, 64 * 4).ok());
-    LP_EXPECT_TRUE(::IsClipboardFormatAvailable(CF_DIB) != FALSE);
-
+    // 1. Clipboard UTF-8 text copy
     LP_EXPECT_TRUE(livepin::WriteStickyTextToClipboard(host.Get(), "LivePin 测试").ok());
     LP_EXPECT_TRUE(::IsClipboardFormatAvailable(CF_UNICODETEXT) != FALSE);
-
-    livepin::TableGrid g{};
-    g.row_count = 2;
-    g.col_count = 2;
-    g.rows = {
-        {{"Col1", 1, false}, {"Col2", 1, false}},
-        {{"Val1", 1, false}, {"Val2", 1, false}}
-    };
-    LP_EXPECT_TRUE(livepin::WriteStickyTableToClipboard(host.Get(), g, false).ok());
-    LP_EXPECT_TRUE(::IsClipboardFormatAvailable(CF_UNICODETEXT) != FALSE);
-    LP_EXPECT_TRUE(::IsClipboardFormatAvailable(::RegisterClipboardFormatW(L"HTML Format")) != FALSE);
 
     // 2. Multi-instance StickySessionManager lifecycle + 10-cycle zero handle leak gate
     livepin::StickySessionManager mgr;

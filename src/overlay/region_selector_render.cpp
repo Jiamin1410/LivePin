@@ -32,7 +32,7 @@ const wchar_t* ToolbarButtonLabel(SelectorAction action) noexcept {
         case SelectorAction::kConfirmInstantGif:
             return L"极速录 GIF";
         case SelectorAction::kConfirmLiveSticky:
-            return L"活贴纸截图";
+            return L"截图识字";
         case SelectorAction::kCancel:
             return L"取消";
         default:

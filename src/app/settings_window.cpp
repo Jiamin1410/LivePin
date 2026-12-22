@@ -28,16 +28,6 @@ enum CtrlId : int {
     kChkGifCursor = 5012,
     kChkGifRipple = 5013,
 
-    kBtnPresetOpenAi = 5020,
-    kBtnPresetDeepSeek = 5021,
-    kBtnPresetOllama = 5022,
-    kEditTransUrl = 5023,
-    kEditTransModel = 5024,
-    kEditTransKey = 5025,
-    kChkShowKey = 5026,
-    kComboTransLang = 5027,
-    kEditTransTimeout = 5028,
-
     kChkAutostart = 5030,
     kEditPipOpacity = 5031,
     kEditPipSnap = 5032,
@@ -56,7 +46,6 @@ std::string ReadEditUtf8(HWND dlg, int id) {
     std::wstring buf(static_cast<size_t>(len) + 1u, L'\0');
     const int got = ::GetWindowTextW(ctrl, buf.data(), len + 1);
     buf.resize(static_cast<size_t>(std::max(0, got)));
-    // Trim leading/trailing spaces
     const size_t first = buf.find_first_not_of(L" \t\r\n");
     if (first == std::wstring::npos) return {};
     const size_t last = buf.find_last_not_of(L" \t\r\n");
@@ -169,8 +158,6 @@ HWND SettingsWindow::CreateCtrl(
         ::SendMessageW(ctrl, WM_SETFONT, reinterpret_cast<WPARAM>(ui_font_.Get()), FALSE);
     }
     if (ctrl != nullptr && std::wcscmp(cls, L"EDIT") == 0) {
-        // All Settings fields (hotkeys, URLs, API keys, numbers) are ASCII; disabling IME prevents
-        // stray Pinyin popups and avoids third-party IME per-HWND USER handle leaks on destroy.
         ::ImmAssociateContext(ctrl, nullptr);
     }
     return ctrl;
@@ -194,7 +181,6 @@ Status SettingsWindow::Show(
     hinstance_ = hinstance;
     initial_config_ = initial_config;
     on_apply_ = std::move(on_apply);
-    show_api_key_ = false;
 
     const auto monitors = EnumerateDisplayMonitors();
     POINT cur{};
@@ -205,7 +191,7 @@ Status SettingsWindow::Show(
 
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
     const DWORD ex_style = WS_EX_DLGMODALFRAME;
-    RECT rc{0, 0, S(540), S(548)};
+    RECT rc{0, 0, S(540), S(342)};
     ::AdjustWindowRectEx(&rc, style, FALSE, ex_style);
     const int win_w = rc.right - rc.left;
     const int win_h = rc.bottom - rc.top;
@@ -224,7 +210,7 @@ Status SettingsWindow::Show(
     HWND hwnd = ::CreateWindowExW(
         ex_style,
         kSettingsWndClass,
-        L"LivePin \u8BBE\u7F6E\u4E2D\u5FC3 (v1.0.0)",
+        L"LivePin \u8BBE\u7F6E\u4E2D\u5FC3 (v1.1.0)",
         style,
         win_x, win_y, win_w, win_h,
         owner_hwnd,
@@ -267,18 +253,18 @@ void SettingsWindow::BuildControls() noexcept {
         CreateCtrl(0, L"STATIC", txt, SS_LEFT | SS_CENTERIMAGE, x, y, w, 22, 0);
     };
 
-    // 1. Global Hotkeys (y = 12..106)
+    // 1. Global Hotkeys (y = 12..104)
     add_group(L"\u5168\u5C40\u5FEB\u6377\u952E", 14, 12, 512, 92);
     add_label(L"\u667A\u80FD\u6846\u9009:", 28, 36, 78);
     CreateCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 108, 35, 140, 24, kEditHkSelect);
-    add_label(L"\u6D3B\u8D34\u7EB8\u622A\u56FE:", 274, 36, 84);
+    add_label(L"\u622A\u56FE\u8BC6\u5B57:", 274, 36, 84);
     CreateCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 362, 35, 148, 24, kEditHkSticky);
     add_label(L"\u5C40\u90E8\u753B\u4E2D\u753B:", 28, 68, 78);
     CreateCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 108, 67, 140, 24, kEditHkPip);
     add_label(L"\u6781\u901F\u5F55 GIF:", 274, 68, 84);
     CreateCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 362, 67, 148, 24, kEditHkGif);
 
-    // 2. Instant GIF (y = 114..184)
+    // 2. Instant GIF (y = 114..182)
     add_group(L"\u6781\u901F\u5F55 GIF \u8BBE\u7F6E", 14, 114, 512, 68);
     add_label(L"\u5E27\u7387 (FPS):", 28, 142, 74);
     HWND cb_fps = CreateCtrl(0, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 104, 140, 68, 140, kComboGifFps);
@@ -290,46 +276,23 @@ void SettingsWindow::BuildControls() noexcept {
     CreateCtrl(0, L"BUTTON", L"\u5F55\u5236\u5149\u6807", WS_TABSTOP | BS_AUTOCHECKBOX, 340, 142, 82, 22, kChkGifCursor);
     CreateCtrl(0, L"BUTTON", L"\u70B9\u51FB\u6CE2\u7EB9", WS_TABSTOP | BS_AUTOCHECKBOX, 428, 142, 84, 22, kChkGifRipple);
 
-    // 3. Live Sticky Translation (y = 192..392)
-    add_group(L"\u6D3B\u8D34\u7EB8\u7FFB\u8BD1 API\uFF08OpenAI \u517C\u5BB9 / DeepSeek / \u672C\u5730 Ollama\uFF09", 14, 192, 512, 196);
-    add_label(L"\u5FEB\u6377\u9884\u8BBE:", 28, 218, 74);
-    CreateCtrl(0, L"BUTTON", L"OpenAI", WS_TABSTOP | BS_PUSHBUTTON, 108, 216, 82, 24, kBtnPresetOpenAi);
-    CreateCtrl(0, L"BUTTON", L"DeepSeek", WS_TABSTOP | BS_PUSHBUTTON, 198, 216, 88, 24, kBtnPresetDeepSeek);
-    CreateCtrl(0, L"BUTTON", L"\u672C\u5730 Ollama", WS_TABSTOP | BS_PUSHBUTTON, 294, 216, 104, 24, kBtnPresetOllama);
-
-    add_label(L"API \u5730\u5740:", 28, 250, 74);
-    CreateCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 108, 249, 402, 24, kEditTransUrl);
-    add_label(L"\u6A21\u578B\u540D\u79F0:", 28, 282, 74);
-    CreateCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 108, 281, 186, 24, kEditTransModel);
-    add_label(L"\u76EE\u6807\u8BED\u8A00:", 308, 282, 68);
-    HWND cb_lang = CreateCtrl(0, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWN | WS_VSCROLL, 378, 280, 132, 140, kComboTransLang);
-    for (const wchar_t* l : {L"zh-CN", L"en-US", L"ja-JP", L"ko-KR"}) {
-        ::SendMessageW(cb_lang, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(l));
-    }
-    add_label(L"API Key:", 28, 314, 74);
-    CreateCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL | ES_PASSWORD, 108, 313, 336, 24, kEditTransKey);
-    CreateCtrl(0, L"BUTTON", L"\u663E\u793A", WS_TABSTOP | BS_AUTOCHECKBOX, 452, 314, 58, 22, kChkShowKey);
-    add_label(L"\u8BF7\u6C42\u8D85\u65F6 (ms):", 28, 346, 94);
-    CreateCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_NUMBER, 126, 345, 76, 24, kEditTransTimeout);
-    add_label(L"\uFF08\u672C\u5730 Ollama \u53EF\u7559\u7A7A API Key\uFF09", 212, 346, 260);
-
-    // 4. General & PiP (y = 398..486)
-    add_group(L"\u901A\u7528\u4E0E\u753B\u4E2D\u753B", 14, 398, 512, 88);
-    CreateCtrl(0, L"BUTTON", L"\u968F Windows \u5F00\u673A\u81EA\u52A8\u542F\u52A8", WS_TABSTOP | BS_AUTOCHECKBOX, 28, 422, 198, 22, kChkAutostart);
-    add_label(L"\u65E5\u5FD7\u7EA7\u522B:", 274, 422, 68);
-    HWND cb_log = CreateCtrl(0, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 346, 420, 164, 140, kComboLogLevel);
+    // 3. General & PiP (y = 192..280)
+    add_group(L"\u901A\u7528\u4E0E\u753B\u4E2D\u753B", 14, 192, 512, 88);
+    CreateCtrl(0, L"BUTTON", L"\u968F Windows \u5F00\u673A\u81EA\u52A8\u542F\u52A8", WS_TABSTOP | BS_AUTOCHECKBOX, 28, 216, 198, 22, kChkAutostart);
+    add_label(L"\u65E5\u5FD7\u7EA7\u522B:", 274, 216, 68);
+    HWND cb_log = CreateCtrl(0, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 346, 214, 164, 140, kComboLogLevel);
     for (const wchar_t* lv : {L"debug", L"info", L"warn", L"error"}) {
         ::SendMessageW(cb_log, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(lv));
     }
-    add_label(L"\u753B\u4E2D\u753B\u9ED8\u8BA4\u900F\u660E\u5EA6 (%):", 28, 452, 152);
-    CreateCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_NUMBER, 184, 451, 56, 24, kEditPipOpacity);
-    add_label(L"\u8FB9\u7F18\u5438\u9644\u9608\u503C (px):", 274, 452, 126);
-    CreateCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_NUMBER, 404, 451, 56, 24, kEditPipSnap);
+    add_label(L"\u753B\u4E2D\u753B\u9ED8\u8BA4\u900F\u660E\u5EA6 (%):", 28, 246, 152);
+    CreateCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_NUMBER, 184, 245, 56, 24, kEditPipOpacity);
+    add_label(L"\u8FB9\u7F18\u5438\u9644\u9608\u503C (px):", 274, 246, 126);
+    CreateCtrl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_NUMBER, 404, 245, 56, 24, kEditPipSnap);
 
-    // 5. Action Buttons (y = 502..536)
-    CreateCtrl(0, L"BUTTON", L"\u6062\u590D\u9ED8\u8BA4", WS_TABSTOP | BS_PUSHBUTTON, 14, 502, 96, 30, kBtnResetDefaults);
-    CreateCtrl(0, L"BUTTON", L"\u4FDD\u5B58\u5E76\u5E94\u7528", WS_TABSTOP | BS_DEFPUSHBUTTON, 322, 502, 104, 30, kBtnSaveApply);
-    CreateCtrl(0, L"BUTTON", L"\u53D6\u6D88", WS_TABSTOP | BS_PUSHBUTTON, 434, 502, 92, 30, kBtnCancel);
+    // 4. Action Buttons (y = 296..328)
+    CreateCtrl(0, L"BUTTON", L"\u6062\u590D\u9ED8\u8BA4", WS_TABSTOP | BS_PUSHBUTTON, 14, 296, 96, 30, kBtnResetDefaults);
+    CreateCtrl(0, L"BUTTON", L"\u4FDD\u5B58\u5E76\u5E94\u7528", WS_TABSTOP | BS_DEFPUSHBUTTON, 322, 296, 104, 30, kBtnSaveApply);
+    CreateCtrl(0, L"BUTTON", L"\u53D6\u6D88", WS_TABSTOP | BS_PUSHBUTTON, 434, 296, 92, 30, kBtnCancel);
 }
 
 void SettingsWindow::PopulateFromConfig(const AppConfig& cfg) noexcept {
@@ -347,12 +310,6 @@ void SettingsWindow::PopulateFromConfig(const AppConfig& cfg) noexcept {
     SetEditInt(d, kEditGifMaxMb, cfg.gif.max_file_size_mb);
     SetChecked(d, kChkGifCursor, cfg.gif.draw_cursor);
     SetChecked(d, kChkGifRipple, cfg.gif.draw_click_ripple);
-
-    SetEditUtf8(d, kEditTransUrl, cfg.translation.endpoint_url);
-    SetEditUtf8(d, kEditTransModel, cfg.translation.model_name);
-    SetEditUtf8(d, kEditTransKey, cfg.translation.api_key);
-    SelectComboText(d, kComboTransLang, Utf8ToWideLossy(cfg.translation.target_language).c_str());
-    SetEditInt(d, kEditTransTimeout, cfg.translation.timeout_ms);
 
     SetChecked(d, kChkAutostart, cfg.start_with_windows);
     SetEditInt(d, kEditPipOpacity, cfg.pip.default_opacity_percent);
@@ -379,7 +336,7 @@ bool SettingsWindow::CollectAndValidate(AppConfig* out_cfg, std::wstring* err_ms
     };
 
     if (!parse_hk(kEditHkSelect, L"\u667A\u80FD\u6846\u9009", &cfg.hotkeys.region_select) ||
-        !parse_hk(kEditHkSticky, L"\u6D3B\u8D34\u7EB8\u622A\u56FE", &cfg.hotkeys.live_sticky) ||
+        !parse_hk(kEditHkSticky, L"\u622A\u56FE\u8BC6\u5B57", &cfg.hotkeys.live_sticky) ||
         !parse_hk(kEditHkPip, L"\u5C40\u90E8\u753B\u4E2D\u753B", &cfg.hotkeys.live_pip) ||
         !parse_hk(kEditHkGif, L"\u6781\u901F\u5F55 GIF", &cfg.hotkeys.instant_gif)) {
         return false;
@@ -391,13 +348,6 @@ bool SettingsWindow::CollectAndValidate(AppConfig* out_cfg, std::wstring* err_ms
     cfg.gif.draw_cursor = IsChecked(d, kChkGifCursor);
     cfg.gif.draw_click_ripple = IsChecked(d, kChkGifRipple);
 
-    cfg.translation.endpoint_url = ReadEditUtf8(d, kEditTransUrl);
-    cfg.translation.model_name = ReadEditUtf8(d, kEditTransModel);
-    cfg.translation.api_key = ReadEditUtf8(d, kEditTransKey);
-    cfg.translation.target_language = ReadComboUtf8(d, kComboTransLang);
-    if (cfg.translation.target_language.empty()) cfg.translation.target_language = "zh-CN";
-    cfg.translation.timeout_ms = std::clamp<int32_t>(ReadEditInt(d, kEditTransTimeout, 15000), 3000, 120000);
-
     cfg.start_with_windows = IsChecked(d, kChkAutostart);
     cfg.pip.default_opacity_percent = std::clamp<int32_t>(ReadEditInt(d, kEditPipOpacity, 100), 30, 100);
     cfg.pip.snap_threshold_px = std::clamp<int32_t>(ReadEditInt(d, kEditPipSnap, 12), 0, 64);
@@ -406,29 +356,6 @@ bool SettingsWindow::CollectAndValidate(AppConfig* out_cfg, std::wstring* err_ms
 
     *out_cfg = std::move(cfg);
     return true;
-}
-
-void SettingsWindow::ApplyTranslationPreset(int preset_id) noexcept {
-    HWND d = hwnd_.Get();
-    if (d == nullptr) return;
-    if (preset_id == kBtnPresetOpenAi) {
-        SetEditUtf8(d, kEditTransUrl, "https://api.openai.com/v1/chat/completions");
-        SetEditUtf8(d, kEditTransModel, "gpt-4o-mini");
-    } else if (preset_id == kBtnPresetDeepSeek) {
-        SetEditUtf8(d, kEditTransUrl, "https://api.deepseek.com/v1/chat/completions");
-        SetEditUtf8(d, kEditTransModel, "deepseek-chat");
-    } else if (preset_id == kBtnPresetOllama) {
-        SetEditUtf8(d, kEditTransUrl, "http://127.0.0.1:11434/api/chat");
-        SetEditUtf8(d, kEditTransModel, "qwen2.5:7b");
-    }
-}
-
-void SettingsWindow::ToggleKeyVisibility() noexcept {
-    HWND key_edit = ::GetDlgItem(hwnd_.Get(), kEditTransKey);
-    if (key_edit == nullptr) return;
-    show_api_key_ = IsChecked(hwnd_.Get(), kChkShowKey);
-    ::SendMessageW(key_edit, EM_SETPASSWORDCHAR, show_api_key_ ? 0 : L'*', 0);
-    ::InvalidateRect(key_edit, nullptr, TRUE);
 }
 
 LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) noexcept {
@@ -449,14 +376,6 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM
         case WM_COMMAND: {
             const int id = LOWORD(wparam);
             switch (id) {
-                case kBtnPresetOpenAi:
-                case kBtnPresetDeepSeek:
-                case kBtnPresetOllama:
-                    ApplyTranslationPreset(id);
-                    return 0;
-                case kChkShowKey:
-                    ToggleKeyVisibility();
-                    return 0;
                 case kBtnResetDefaults:
                     PopulateFromConfig(AppConfig::WithDefaults());
                     return 0;

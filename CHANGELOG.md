@@ -4,6 +4,18 @@ All notable changes to **Project 001 (`LivePin`)** are documented in this file.
 
 ---
 
+## [1.1.0] — 2026-12-22 (Product Simplification & Focus)
+
+### Changed
+- **Focused Live Sticky UX (`截图识字`)**: streamlined the sticky card to do one job exceptionally well — pin the screenshot and extract/copy text via offline `PP-OCRv4`.
+- **Action-oriented naming**: replaced ambiguous labels (`文字`, `原图`, `活贴纸截图`) with clear verb-object labels (`提取文字`, `退出选字`, `复制选中`, `截图识字`).
+- **Compact Settings Center**: removed unused translation API settings, making the native Settings window cleaner and more compact (`540×342 dip`).
+
+### Removed
+- Removed bloated sticky features (`Excel`, `MD`, `全文`, `翻译`, `对照`, `原图`), `WinHTTP` link dependency, and dead table/translation modules (`table_reconstructor`, `translation_protocol`, `winhttp_translator`).
+
+---
+
 ## [1.0.0] — 2026-12-22 (Milestone M5: Hardening, Settings Center & Release)
 
 ### Added

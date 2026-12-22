@@ -40,12 +40,6 @@ void StickySessionManager::SetStateChangedCallback(StateChangedCallback callback
     on_state_changed_ = std::move(callback);
 }
 
-void StickySessionManager::UpdateTranslationConfig(const TranslationConfig& cfg) {
-    for (auto& s : sessions_) {
-        s->UpdateTranslationConfig(cfg);
-    }
-}
-
 Result<uint32_t> StickySessionManager::CreateFromRegion(
     const SelectionOutcome& selection,
     const AppConfig& app_config) {
@@ -75,7 +69,6 @@ Result<uint32_t> StickySessionManager::CreateFromRegion(
     opts.image_width = rect.width;
     opts.image_height = rect.height;
     opts.snap_threshold_px = app_config.pip.snap_threshold_px;
-    opts.translation_config = app_config.translation;
 
     auto sticky = std::make_unique<LiveStickyWindow>();
     Status st = sticky->Create(

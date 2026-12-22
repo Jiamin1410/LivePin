@@ -42,7 +42,6 @@ public:
     void Shutdown() noexcept;
 
     void SetStateChangedCallback(StateChangedCallback callback);
-    void UpdateTranslationConfig(const TranslationConfig& cfg);
 
     Result<uint32_t> CreateFromRegion(
         const SelectionOutcome& selection,

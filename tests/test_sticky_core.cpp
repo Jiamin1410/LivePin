@@ -1,8 +1,6 @@
 #include "livepin/core/ocr_preprocess.h"
 #include "livepin/core/ppocr_postprocess.h"
 #include "livepin/core/sticky_model.h"
-#include "livepin/core/table_reconstructor.h"
-#include "livepin/core/translation_protocol.h"
 
 #include <cstdint>
 #include <string>
@@ -84,107 +82,6 @@ void TestBackgroundColorAndContrastSampling() {
     std::vector<uint8_t> light_bg(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u, 250);
     livepin::SampleBoxBackgroundAndForeground(light_bg.data(), w, h, w * 4, {15, 15, 40, 20}, &bg, &fg);
     LP_EXPECT_TRUE(bg.r >= 245 && fg.r < 40);  // dark text on light bg
-}
-
-void Test5x4TableReconstructionBorderlessAndBordered() {
-    // PRD gate: 5 rows x 4 columns table reconstructed accurately for Excel (HTML+TSV) & Markdown!
-    const char* data[5][4] = {
-        {"Name", "Dept", "Q1", "Q2"},
-        {"Alice", "Eng", "120", "145"},
-        {"Bob", "Ops", "98", "110"},
-        {"Carol", "PM", "130", "152"},
-        {"Dave", "QA", "88", "95"}
-    };
-
-    livepin::OcrDocument doc{};
-    doc.image_width = 440;
-    doc.image_height = 220;
-    for (int r = 0; r < 5; ++r) {
-        livepin::OcrLine line{};
-        line.bounds = {20, 16 + r * 38, 390, 22};
-        for (int c = 0; c < 4; ++c) {
-            if (c > 0) line.text += "   ";
-            line.text += data[r][c];
-            line.words.push_back(livepin::OcrWord{data[r][c], {20 + c * 105, 16 + r * 38, 55, 22}});
-        }
-        doc.lines.push_back(std::move(line));
-    }
-
-    // 1. Borderless OCR clustering reconstruction
-    const auto grid = livepin::ReconstructTableFromOcr(doc);
-    LP_EXPECT_EQ(grid.row_count, 5);
-    LP_EXPECT_EQ(grid.col_count, 4);
-    LP_EXPECT_EQ(grid.rows[0][0].text, std::string("Name"));
-    LP_EXPECT_EQ(grid.rows[4][3].text, std::string("95"));
-
-    const std::string tsv = livepin::FormatTableAsTsv(grid);
-    LP_EXPECT_TRUE(tsv.find("Name\tDept\tQ1\tQ2\r\nAlice\tEng\t120\t145") != std::string::npos);
-
-    const std::string html = livepin::FormatTableAsHtml(grid);
-    LP_EXPECT_TRUE(html.find("<table><tr><td>Name</td><td>Dept</td><td>Q1</td><td>Q2</td></tr>") == 0);
-    LP_EXPECT_TRUE(html.find("<td>95</td></tr></table>") != std::string::npos);
-
-    const std::string md = livepin::FormatTableAsMarkdown(grid);
-    LP_EXPECT_TRUE(md.find("| Name | Dept | Q1 | Q2 |\n| --- | --- | --- | --- |\n| Alice | Eng | 120 | 145 |") == 0);
-
-    // 2. Bordered image with drawn grid lines
-    const int32_t w = 440, h = 220;
-    std::vector<uint8_t> img(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u, 255);
-    auto draw_h = [&](int y) {
-        for (int x = 10; x < 430; ++x) {
-            const size_t o = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4u;
-            img[o + 0] = img[o + 1] = img[o + 2] = 60;
-        }
-    };
-    auto draw_v = [&](int x) {
-        for (int y = 8; y < 208; ++y) {
-            const size_t o = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4u;
-            img[o + 0] = img[o + 1] = img[o + 2] = 60;
-        }
-    };
-    for (int r = 0; r <= 5; ++r) draw_h(8 + r * 38);
-    for (int c = 0; c <= 4; ++c) draw_v(10 + c * 105);
-
-    const auto bordered = livepin::ReconstructTableFromOcr(doc, img.data(), w, h, w * 4);
-    LP_EXPECT_TRUE(bordered.detected_grid_lines);
-    LP_EXPECT_EQ(bordered.row_count, 5);
-    LP_EXPECT_EQ(bordered.col_count, 4);
-    LP_EXPECT_EQ(bordered.rows[3][2].text, std::string("130"));
-}
-
-void TestTranslationProtocolAndUrlParser() {
-    auto u1 = livepin::ParseHttpUrl("https://api.deepseek.com/v1/chat/completions");
-    LP_EXPECT_TRUE(u1.ok());
-    LP_EXPECT_TRUE(u1.value().is_https);
-    LP_EXPECT_EQ(u1.value().host, std::string("api.deepseek.com"));
-    LP_EXPECT_EQ(u1.value().port, static_cast<uint16_t>(443));
-    LP_EXPECT_EQ(u1.value().path_and_query, std::string("/v1/chat/completions"));
-    LP_EXPECT_FALSE(u1.value().IsLocalhost());
-
-    auto u2 = livepin::ParseHttpUrl("http://localhost:11434/api/chat");
-    LP_EXPECT_TRUE(u2.ok());
-    LP_EXPECT_FALSE(u2.value().is_https);
-    LP_EXPECT_EQ(u2.value().port, static_cast<uint16_t>(11434));
-    LP_EXPECT_TRUE(u2.value().IsLocalhost());
-
-    const std::string req = livepin::BuildTranslationRequestJson("gpt-4o-mini", "zh-CN", {"Hello", "Save file"});
-    LP_EXPECT_TRUE(req.find("\"gpt-4o-mini\"") != std::string::npos);
-    LP_EXPECT_TRUE(req.find("Save file") != std::string::npos);
-
-    // OpenAI response format (with accidental markdown code fences)
-    const char* openai_resp =
-        R"({"choices":[{"message":{"role":"assistant","content":"```json\n[\"你好\",\"保存文件\"]\n```"}}]})";
-    auto r1 = livepin::ParseTranslationResponseJson(openai_resp, 2);
-    LP_EXPECT_TRUE(r1.ok());
-    LP_EXPECT_EQ(r1.value().size(), static_cast<size_t>(2));
-    LP_EXPECT_EQ(r1.value()[0], std::string("你好"));
-    LP_EXPECT_EQ(r1.value()[1], std::string("保存文件"));
-
-    // Ollama response format
-    const char* ollama_resp = R"({"message":{"role":"assistant","content":"[\"确认\",\"取消\"]"}})";
-    auto r2 = livepin::ParseTranslationResponseJson(ollama_resp, 2);
-    LP_EXPECT_TRUE(r2.ok());
-    LP_EXPECT_EQ(r2.value()[1], std::string("取消"));
 }
 
 void TestOcrPreprocessAndDualLanguageFusion() {
@@ -278,8 +175,6 @@ void TestPpOcrPostProcessAndCtcDecoder() {
 int main() {
     TestTextSelectionAndSmartParagraphMerge();
     TestBackgroundColorAndContrastSampling();
-    Test5x4TableReconstructionBorderlessAndBordered();
-    TestTranslationProtocolAndUrlParser();
     TestOcrPreprocessAndDualLanguageFusion();
     TestPpOcrPostProcessAndCtcDecoder();
     return livepin_test::FinalizeSuite("test_sticky_core");

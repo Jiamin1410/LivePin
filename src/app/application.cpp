@@ -600,7 +600,6 @@ bool Application::ApplyAndSaveConfiguration(const AppConfig& next_config) {
     Logger::Instance().SetMinLevel(ParseLogLevel(config_.log_level));
     hotkey_manager_.ApplyConfig(config_.hotkeys);
     tray_controller_.UpdateHotkeyStatus(hotkey_manager_.Entries());
-    sticky_manager_.UpdateTranslationConfig(config_.translation);
 
     const Status auto_st = SetWindowsAutostartEnabled(config_.start_with_windows);
     if (!auto_st.ok()) {
@@ -623,7 +622,6 @@ void Application::ReloadConfiguration() {
     Logger::Instance().SetMinLevel(ParseLogLevel(config_.log_level));
     hotkey_manager_.ApplyConfig(config_.hotkeys);
     tray_controller_.UpdateHotkeyStatus(hotkey_manager_.Entries());
-    sticky_manager_.UpdateTranslationConfig(config_.translation);
     LIVEPIN_LOG_INFO("App", "Configuration reloaded successfully");
     tray_controller_.ShowBalloonNotification(L"LivePin", L"配置文件与全局快捷键已重新加载");
 }

@@ -90,8 +90,6 @@ add_library(
         src/sticky/sticky_model.cpp
         src/sticky/ocr_preprocess.cpp
         src/sticky/ppocr_postprocess.cpp
-        src/sticky/table_reconstructor.cpp
-        src/sticky/translation_protocol.cpp
 )
 target_include_directories(livepin_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(livepin_core PUBLIC livepin_build_flags)
@@ -192,13 +190,12 @@ target_link_libraries(
         gdi32
 )
 
-# 4c. Feature 3: Live Sticky (Direct2D + OCR + Table + Async WinHTTP Translate) Library
+# 4c. Feature 3: Live Sticky (Direct2D + Offline PP-OCRv4 Text Extraction) Library
 add_library(
     livepin_sticky
     STATIC
         src/sticky/winrt_ocr_engine.cpp
         src/sticky/onnx_ocr_engine.cpp
-        src/sticky/winhttp_translator.cpp
         src/sticky/sticky_clipboard.cpp
         src/sticky/live_sticky_render.cpp
         src/sticky/live_sticky_actions.cpp
@@ -218,7 +215,6 @@ target_link_libraries(
         d2d1
         dwrite
         dwmapi
-        winhttp
         ole32
         user32
         gdi32
