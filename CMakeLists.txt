@@ -87,6 +87,9 @@ add_library(
         src/gif/gif_quantize.c
         src/gif/gif_lzw.c
         src/gif/clip_payload.cpp
+        src/sticky/sticky_model.cpp
+        src/sticky/table_reconstructor.cpp
+        src/sticky/translation_protocol.cpp
 )
 target_include_directories(livepin_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(livepin_core PUBLIC livepin_build_flags)
@@ -184,6 +187,37 @@ target_link_libraries(
         gdi32
 )
 
+# 4c. Feature 3: Live Sticky (Direct2D + OCR + Table + Async WinHTTP Translate) Library
+add_library(
+    livepin_sticky
+    STATIC
+        src/sticky/winrt_ocr_engine.cpp
+        src/sticky/onnx_ocr_engine.cpp
+        src/sticky/winhttp_translator.cpp
+        src/sticky/sticky_clipboard.cpp
+        src/sticky/live_sticky_render.cpp
+        src/sticky/live_sticky_actions.cpp
+        src/sticky/live_sticky_window.cpp
+        src/sticky/sticky_session_manager.cpp
+)
+target_include_directories(livepin_sticky PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(
+    livepin_sticky
+    PUBLIC
+        livepin_gif
+        livepin_overlay
+        livepin_platform
+        livepin_core
+        livepin_build_flags
+        d2d1
+        dwrite
+        dwmapi
+        winhttp
+        ole32
+        user32
+        gdi32
+)
+
 # 5. Main Win32 System Tray Executable
 add_executable(
     LivePin
@@ -203,6 +237,7 @@ target_include_directories(
 target_link_libraries(
     LivePin
     PRIVATE
+        livepin_sticky
         livepin_gif
         livepin_pip
         livepin_overlay
@@ -230,6 +265,7 @@ if(LIVEPIN_BUILD_TESTS)
         target_link_libraries(
             ${target_name}
             PRIVATE
+                livepin_sticky
                 livepin_gif
                 livepin_pip
                 livepin_overlay
@@ -250,4 +286,6 @@ if(LIVEPIN_BUILD_TESTS)
     livepin_add_test(test_pip_lifecycle tests/test_pip_lifecycle.cpp)
     livepin_add_test(test_gif_encoder tests/test_gif_encoder.cpp)
     livepin_add_test(test_gif_pipeline tests/test_gif_pipeline.cpp)
+    livepin_add_test(test_sticky_core tests/test_sticky_core.cpp)
+    livepin_add_test(test_sticky_runtime tests/test_sticky_runtime.cpp)
 endif()

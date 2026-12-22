@@ -234,6 +234,18 @@ Status Application::Initialize(HINSTANCE hinstance, const AppLaunchOptions& opti
         tray_controller_.UpdateGifRecordingState(recording);
     });
 
+    const std::wstring models_dir = Utf8ToWideLossy(app_data_dir_ + "\\models");
+    if (Status sticky_st = sticky_manager_.Initialize(hinstance_, host_hwnd_.Get(), models_dir); !sticky_st.ok()) {
+        gif_recorder_.Shutdown();
+        pip_manager_.Shutdown();
+        selector_overlay_.Shutdown();
+        host_hwnd_.Reset();
+        return sticky_st;
+    }
+    sticky_manager_.SetStateChangedCallback([this](size_t count) {
+        tray_controller_.UpdateStickySessionCount(count);
+    });
+
     hotkey_manager_.AttachWindow(host_hwnd_.Get());
     hotkey_manager_.SetCallback([this](HotkeyAction action) { OnHotkeyTriggered(action); });
     hotkey_manager_.ApplyConfig(config_.hotkeys);
@@ -308,6 +320,7 @@ void Application::Shutdown() noexcept {
     }
     LIVEPIN_LOG_INFO("App", "Shutting down LivePin cleanly");
 
+    sticky_manager_.Shutdown();
     gif_recorder_.Shutdown();
     pip_manager_.Shutdown();
     selector_overlay_.Shutdown();
@@ -351,6 +364,9 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
     if (gif_recorder_.HandleHostMessage(msg, wparam, lparam)) {
         return 0;
     }
+    if (sticky_manager_.HandleHostMessage(msg, wparam, lparam)) {
+        return 0;
+    }
 
     switch (msg) {
         case WM_HOTKEY:
@@ -369,6 +385,7 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
             break;
 
         case WM_CLOSE:
+            sticky_manager_.CloseAllSessions();
             gif_recorder_.Shutdown();
             pip_manager_.CloseAllSessions();
             tray_controller_.Shutdown();
@@ -479,6 +496,15 @@ void Application::OnSelectionCompleted(const SelectionOutcome& outcome) {
         }
         return;
     }
+    if (outcome.action == SelectorAction::kConfirmLiveSticky) {
+        auto sticky_res = sticky_manager_.CreateFromRegion(outcome, config_);
+        if (!sticky_res.ok()) {
+            tray_controller_.ShowBalloonNotification(
+                L"活贴纸创建失败",
+                Utf8ToWideLossy(sticky_res.status().message));
+        }
+        return;
+    }
 
     wchar_t summary[160]{};
     std::swprintf(
@@ -516,6 +542,9 @@ void Application::OnTrayCommand(TrayCommand cmd) {
         case TrayCommand::kStopGifRecording:
             gif_recorder_.StopRecording();
             break;
+        case TrayCommand::kCloseAllStickies:
+            sticky_manager_.CloseAllSessions();
+            break;
         case TrayCommand::kReloadConfig:
             ReloadConfiguration();
             break;
@@ -541,6 +570,7 @@ void Application::ReloadConfiguration() {
     Logger::Instance().SetMinLevel(ParseLogLevel(config_.log_level));
     hotkey_manager_.ApplyConfig(config_.hotkeys);
     tray_controller_.UpdateHotkeyStatus(hotkey_manager_.Entries());
+    sticky_manager_.UpdateTranslationConfig(config_.translation);
     LIVEPIN_LOG_INFO("App", "Configuration reloaded successfully");
     tray_controller_.ShowBalloonNotification(L"LivePin", L"配置文件与全局快捷键已重新加载");
 }

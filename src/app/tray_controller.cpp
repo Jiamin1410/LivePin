@@ -212,6 +212,10 @@ void TrayController::UpdateGifRecordingState(bool recording) noexcept {
     gif_recording_ = recording;
 }
 
+void TrayController::UpdateStickySessionCount(size_t active_stickies) noexcept {
+    active_sticky_count_ = active_stickies;
+}
+
 Status TrayController::ShowBalloonNotification(std::wstring_view title, std::wstring_view info) noexcept {
     if (!icon_added_ || owner_hwnd_ == nullptr) {
         return Status::Error(ErrorCode::kInvalidArgument, "Tray icon not initialized");
@@ -269,6 +273,14 @@ void TrayController::ShowContextMenu() noexcept {
         wchar_t close_all_lbl[64]{};
         std::swprintf(close_all_lbl, 64, L"关闭所有画中画置顶 (%u)", static_cast<unsigned>(active_pip_count_));
         ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kCloseAllPips), close_all_lbl);
+    }
+    if (active_sticky_count_ > 0) {
+        if (active_pip_count_ == 0) {
+            ::AppendMenuW(menu.Get(), MF_SEPARATOR, 0, nullptr);
+        }
+        wchar_t close_st_lbl[64]{};
+        std::swprintf(close_st_lbl, 64, L"\u5173\u95ED\u6240\u6709\u6D3B\u8D34\u7EB8 (%u)", static_cast<unsigned>(active_sticky_count_));
+        ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kCloseAllStickies), close_st_lbl);
     }
 
     ::AppendMenuW(menu.Get(), MF_SEPARATOR, 0, nullptr);

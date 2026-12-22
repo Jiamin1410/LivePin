@@ -1,0 +1,166 @@
+#include "livepin/sticky/ocr_engine.h"
+#include "livepin/sticky/sticky_clipboard.h"
+#include "livepin/sticky/sticky_session_manager.h"
+#include "livepin/platform/raii_handles.h"
+#include "livepin/platform/win32_dpi.h"
+
+#include <cstdio>
+#include <string>
+#include <vector>
+
+#include "test_harness.h"
+
+namespace {
+
+void PumpMessages() {
+    MSG msg{};
+    while (::PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        ::TranslateMessage(&msg);
+        ::DispatchMessageW(&msg);
+    }
+}
+
+void TestRealOfflineOcrChineseAndEnglish() {
+    // Render crisp Chinese + English text onto a top-down 32-bit BGRA DIB and run real offline OCR!
+    const int32_t w = 520, h = 160;
+    livepin::ScopedWindowDc sdc(nullptr);
+    livepin::UniqueMemoryDc mdc(::CreateCompatibleDC(sdc.Get()));
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = w;
+    bmi.bmiHeader.biHeight = -h;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    void* raw = nullptr;
+    livepin::UniqueBitmap bmp(::CreateDIBSection(sdc.Get(), &bmi, DIB_RGB_COLORS, &raw, nullptr, 0));
+    LP_EXPECT_TRUE(mdc.IsValid() && bmp.IsValid() && raw != nullptr);
+
+    HGDIOBJ old_bmp = ::SelectObject(mdc.Get(), bmp.Get());
+    RECT full{0, 0, w, h};
+    livepin::UniqueBrush white(::CreateSolidBrush(RGB(255, 255, 255)));
+    ::FillRect(mdc.Get(), &full, white.Get());
+
+    livepin::UniqueFont font(::CreateFontW(
+        -34, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Microsoft YaHei UI"));
+    HGDIOBJ old_font = ::SelectObject(mdc.Get(), font.Get());
+    ::SetBkMode(mdc.Get(), TRANSPARENT);
+    ::SetTextColor(mdc.Get(), RGB(15, 23, 42));
+
+    RECT r1{24, 24, w - 24, 80};
+    ::DrawTextW(mdc.Get(), L"Hello LivePin 2026", -1, &r1, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    RECT r2{24, 88, w - 24, 144};
+    ::DrawTextW(mdc.Get(), L"\u6D3B\u8D34\u7EB8\u79BB\u7EBF\u8BC6\u522B\u6D4B\u8BD5", -1, &r2, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+    ::SelectObject(mdc.Get(), old_font);
+    ::SelectObject(mdc.Get(), old_bmp);
+    ::GdiFlush();
+
+    livepin::OcrEngineManager mgr;
+    LP_EXPECT_FALSE(mgr.IsLoaded());  // Zero model memory before first OCR trigger!
+
+    auto res = mgr.Recognize(static_cast<const uint8_t*>(raw), w, h, w * 4);
+    LP_EXPECT_TRUE(res.ok());
+    LP_EXPECT_TRUE(mgr.IsLoaded());
+
+    if (res.ok()) {
+        const auto& doc = res.value();
+        const std::string full_text = livepin::FormatSmartFullText(doc);
+        std::printf("[TELEMETRY] Offline OCR (%s): %.1f ms | lines=%zu | text=\"%s\"\n",
+                    doc.engine_name.c_str(), doc.elapsed_ms, doc.lines.size(), full_text.c_str());
+        LP_EXPECT_TRUE(doc.elapsed_ms < 600.0);  // PRD gate: < 600 ms
+        LP_EXPECT_TRUE(doc.lines.size() >= 2u);
+        LP_EXPECT_TRUE(full_text.find("LivePin") != std::string::npos);
+        LP_EXPECT_TRUE(full_text.find("2026") != std::string::npos);
+        LP_EXPECT_TRUE(full_text.find("\xE6\xB4\xBB\xE8\xB4\xB4\xE7\xBA\xB8") != std::string::npos);  // 活贴纸 (no spurious spaces!)
+    }
+
+    mgr.Unload();
+    LP_EXPECT_FALSE(mgr.IsLoaded());
+}
+
+void TestStickyClipboardAndLifecycleZeroLeak() {
+    HINSTANCE hi = ::GetModuleHandleW(nullptr);
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = ::DefWindowProcW;
+    wc.hInstance = hi;
+    wc.lpszClassName = L"LivePin.TestStickyHost.v1";
+    ::RegisterClassExW(&wc);
+
+    livepin::UniqueHwnd host(::CreateWindowExW(
+        WS_EX_TOOLWINDOW, wc.lpszClassName, L"Host", WS_POPUP,
+        0, 0, 10, 10, nullptr, nullptr, hi, nullptr));
+    LP_EXPECT_TRUE(host.IsValid());
+
+    // 1. Clipboard image, text, and table formats
+    std::vector<uint8_t> img(64u * 48u * 4u, 200u);
+    LP_EXPECT_TRUE(livepin::WriteStickyImageToClipboard(host.Get(), img.data(), 64, 48, 64 * 4).ok());
+    LP_EXPECT_TRUE(::IsClipboardFormatAvailable(CF_DIB) != FALSE);
+
+    LP_EXPECT_TRUE(livepin::WriteStickyTextToClipboard(host.Get(), "LivePin 测试").ok());
+    LP_EXPECT_TRUE(::IsClipboardFormatAvailable(CF_UNICODETEXT) != FALSE);
+
+    livepin::TableGrid g{};
+    g.row_count = 2;
+    g.col_count = 2;
+    g.rows = {
+        {{"Col1", 1, false}, {"Col2", 1, false}},
+        {{"Val1", 1, false}, {"Val2", 1, false}}
+    };
+    LP_EXPECT_TRUE(livepin::WriteStickyTableToClipboard(host.Get(), g, false).ok());
+    LP_EXPECT_TRUE(::IsClipboardFormatAvailable(CF_UNICODETEXT) != FALSE);
+    LP_EXPECT_TRUE(::IsClipboardFormatAvailable(::RegisterClipboardFormatW(L"HTML Format")) != FALSE);
+
+    // 2. Multi-instance StickySessionManager lifecycle + 10-cycle zero handle leak gate
+    livepin::StickySessionManager mgr;
+    LP_EXPECT_TRUE(mgr.Initialize(hi, host.Get(), L"").ok());
+
+    livepin::SelectionOutcome sel{};
+    sel.action = livepin::SelectorAction::kConfirmLiveSticky;
+    sel.selection_rect = {120, 120, 260, 180};
+    livepin::AppConfig cfg = livepin::AppConfig::WithDefaults();
+
+    // Warm up 2 cycles to settle D2D/GDI lookaside caches
+    for (int i = 0; i < 2; ++i) {
+        auto id = mgr.CreateFromRegion(sel, cfg);
+        LP_EXPECT_TRUE(id.ok());
+        PumpMessages();
+        mgr.CloseAllSessions();
+        PumpMessages();
+    }
+    ::GdiFlush();
+
+    const DWORD gdi0 = ::GetGuiResources(::GetCurrentProcess(), GR_GDIOBJECTS);
+    const DWORD usr0 = ::GetGuiResources(::GetCurrentProcess(), GR_USEROBJECTS);
+
+    for (int i = 0; i < 10; ++i) {
+        auto id1 = mgr.CreateFromRegion(sel, cfg);
+        LP_EXPECT_TRUE(id1.ok());
+        PumpMessages();
+        mgr.CloseSession(id1.value());
+        PumpMessages();
+    }
+    ::GdiFlush();
+
+    const DWORD gdi1 = ::GetGuiResources(::GetCurrentProcess(), GR_GDIOBJECTS);
+    const DWORD usr1 = ::GetGuiResources(::GetCurrentProcess(), GR_USEROBJECTS);
+    std::printf("[TELEMETRY] 10-cycle LiveSticky D2D gate: GDI %lu->%lu | USER %lu->%lu\n",
+                static_cast<unsigned long>(gdi0), static_cast<unsigned long>(gdi1),
+                static_cast<unsigned long>(usr0), static_cast<unsigned long>(usr1));
+    LP_EXPECT_TRUE(gdi1 <= gdi0);
+    LP_EXPECT_TRUE(usr1 <= usr0);
+
+    mgr.Shutdown();
+}
+
+}  // namespace
+
+int main() {
+    livepin::EnablePerMonitorDpiAwarenessV2();
+    TestRealOfflineOcrChineseAndEnglish();
+    TestStickyClipboardAndLifecycleZeroLeak();
+    return livepin_test::FinalizeSuite("test_sticky_runtime");
+}

@@ -28,6 +28,7 @@ enum class TrayCommand : uint32_t {
     kRestorePipClickThrough = 2005,
     kCloseAllPips = 2006,
     kStopGifRecording = 2007,
+    kCloseAllStickies = 2008,
     kReloadConfig = 2010,
     kOpenConfigFolder = 2011,
     kExitApp = 2099
@@ -52,6 +53,7 @@ public:
     void UpdateHotkeyStatus(const std::vector<HotkeyRegistrationEntry>& entries) noexcept;
     void UpdatePipSessionCounts(size_t active_pips, size_t click_through_pips) noexcept;
     void UpdateGifRecordingState(bool recording) noexcept;
+    void UpdateStickySessionCount(size_t active_stickies) noexcept;
     Status ShowBalloonNotification(std::wstring_view title, std::wstring_view info) noexcept;
 
     // Handles custom tray callback messages and Explorer "TaskbarCreated" recovery.
@@ -73,6 +75,7 @@ private:
     size_t active_pip_count_ = 0;
     size_t click_through_pip_count_ = 0;
     bool gif_recording_ = false;
+    size_t active_sticky_count_ = 0;
     CommandCallback callback_;
 };
 

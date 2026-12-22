@@ -20,6 +20,7 @@
 #include "livepin/overlay/region_selector_overlay.h"
 #include "livepin/pip/pip_session_manager.h"
 #include "livepin/platform/raii_handles.h"
+#include "livepin/sticky/sticky_session_manager.h"
 
 namespace livepin {
 
@@ -78,6 +79,7 @@ private:
     RegionSelectorOverlay selector_overlay_;
     PipSessionManager pip_manager_;
     GifRecorderController gif_recorder_;
+    StickySessionManager sticky_manager_;
     bool initialized_ = false;
 };
 
