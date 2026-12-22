@@ -13,10 +13,34 @@ D2D1_COLOR_F Rgba(float r, float g, float b, float a = 1.0f) noexcept {
     return D2D1::ColorF(r / 255.0f, g / 255.0f, b / 255.0f, a);
 }
 
+constexpr int kToolbarIconCount = 8;
+constexpr int kStyleItemCount = 9;  // 6 colors + 3 sizes
+
 }  // namespace
 
 float LiveStickyWindow::ScaleDip(float dip) const noexcept {
     return dip * static_cast<float>(DpiScaleFactor(dpi_));
+}
+
+int32_t LiveStickyWindow::ComputeToolbarHeightPx(int32_t win_w_px) const noexcept {
+    const float btn_w = ScaleDip(26.0f);
+    const float gap = ScaleDip(3.0f);
+    const float pad_x = static_cast<float>(kFramePadPx * 2) + ScaleDip(8.0f);
+    const float inner_w = std::max(btn_w, static_cast<float>(win_w_px) - pad_x);
+    const int cols = std::max(1, static_cast<int>(std::floor((inner_w + gap) / (btn_w + gap))));
+    const int rows = (kToolbarIconCount + cols - 1) / cols;
+    return static_cast<int32_t>(std::lround(static_cast<float>(rows) * ScaleDip(static_cast<float>(kToolbarRowHeightDip)) + ScaleDip(6.0f)));
+}
+
+int32_t LiveStickyWindow::ComputeStyleBarHeightPx(int32_t win_w_px) const noexcept {
+    if (active_tool_ == AnnotationTool::kNone) return 0;
+    const float item_w = ScaleDip(20.0f);
+    const float gap = ScaleDip(4.0f);
+    const float pad_x = static_cast<float>(kFramePadPx * 2) + ScaleDip(8.0f);
+    const float inner_w = std::max(item_w, static_cast<float>(win_w_px) - pad_x);
+    const int cols = std::max(1, static_cast<int>(std::floor((inner_w + gap) / (item_w + gap))));
+    const int rows = (kStyleItemCount + cols - 1) / cols;
+    return static_cast<int32_t>(std::lround(static_cast<float>(rows) * ScaleDip(static_cast<float>(kStyleBarRowHeightDip)) + ScaleDip(4.0f)));
 }
 
 void LiveStickyWindow::ComputeLayoutMetrics(
@@ -25,13 +49,12 @@ void LiveStickyWindow::ComputeLayoutMetrics(
     float* out_style_h,
     float* out_tb_y,
     float* out_tb_h) const noexcept {
-    const float tb_h = std::round(ScaleDip(static_cast<float>(kToolbarHeightDip)));
-    const float style_h = (active_tool_ != AnnotationTool::kNone)
-                              ? std::round(ScaleDip(static_cast<float>(kStyleBarHeightDip)))
-                              : 0.0f;
-    const float cw = static_cast<float>(std::max<int32_t>(1, rt_w_));
+    const int32_t cw_i = std::max<int32_t>(1, rt_w_);
+    const float cw = static_cast<float>(cw_i);
     const float ch = static_cast<float>(std::max<int32_t>(1, rt_h_));
     const float pad = static_cast<float>(kFramePadPx);
+    const float tb_h = static_cast<float>(ComputeToolbarHeightPx(cw_i));
+    const float style_h = static_cast<float>(ComputeStyleBarHeightPx(cw_i));
 
     const float avail_w = std::max(1.0f, cw - pad * 2.0f);
     const float avail_h = std::max(1.0f, ch - pad * 2.0f - tb_h - style_h);
@@ -129,19 +152,15 @@ void LiveStickyWindow::RebuildToolbarButtons(
     float style_h,
     float tb_y,
     float width_px,
-    float tb_h) noexcept {
+    float /*tb_h*/) noexcept {
     toolbar_hits_.clear();
-    const float gap = ScaleDip(4.0f);
-    const float pad_y = ScaleDip(4.0f);
-    const float close_w = ScaleDip(26.0f);
-    const float more_w = ScaleDip(26.0f);
-    const float start_x = static_cast<float>(kFramePadPx) + ScaleDip(6.0f);
+    const float start_x = static_cast<float>(kFramePadPx) + ScaleDip(4.0f);
     const float max_x = width_px - static_cast<float>(kFramePadPx) - ScaleDip(4.0f);
 
-    auto push_hit = [&](ToolbarBtn id, const wchar_t* label, float bx, float by, float bw, float bh) {
+    auto push_hit = [&](ToolbarBtn id, const wchar_t* tip, float bx, float by, float bw, float bh) {
         ToolbarHit hit{};
         hit.id = id;
-        hit.label = label;
+        hit.tooltip = tip;
         hit.rect = RECT{
             static_cast<LONG>(std::lround(bx)),
             static_cast<LONG>(std::lround(by)),
@@ -150,69 +169,150 @@ void LiveStickyWindow::RebuildToolbarButtons(
         toolbar_hits_.push_back(hit);
     };
 
-    // 1. Contextual style sub-bar (color swatches + thickness) when an annotation tool is active
+    // 1. Auto-wrapping style sub-bar (6 color dots + 3 stroke-size dots)
     if (style_h > 4.0f) {
-        const float dot = ScaleDip(16.0f);
-        const float dot_y = style_y + (style_h - dot) * 0.5f;
-        float sx = start_x;
+        const float item_w = ScaleDip(20.0f);
+        const float item_h = ScaleDip(20.0f);
+        const float gap = ScaleDip(4.0f);
+        const float row_h = ScaleDip(static_cast<float>(kStyleBarRowHeightDip));
+        float x = start_x;
+        float y = style_y + ScaleDip(2.0f) + (row_h - item_h) * 0.5f;
+
+        static const wchar_t* kColorTips[6] = {
+            L"\u7EA2\u8272", L"\u9EC4\u8272", L"\u7EFF\u8272", L"\u84DD\u8272", L"\u767D\u8272", L"\u9ED1\u8272"};
+        static const wchar_t* kSizeTips[3] = {L"\u7EC6\u7B14\u89E6", L"\u4E2D\u7B14\u89E6", L"\u7C97\u7B14\u89E6"};
+
         for (int i = 0; i < 6; ++i) {
-            if (sx + dot > max_x) break;
-            push_hit(static_cast<ToolbarBtn>(static_cast<uint8_t>(ToolbarBtn::kColor0) + i), L"", sx, dot_y, dot, dot);
-            sx += dot + ScaleDip(6.0f);
+            if (x + item_w > max_x + 0.5f && x > start_x) {
+                x = start_x;
+                y += row_h;
+            }
+            push_hit(static_cast<ToolbarBtn>(static_cast<uint8_t>(ToolbarBtn::kColor0) + i), kColorTips[i], x, y, item_w, item_h);
+            x += item_w + gap;
         }
-        sx += ScaleDip(6.0f);
-        static const wchar_t* kSizeLbls[3] = {L"\u7EC6", L"\u4E2D", L"\u7C97"};  // 细 中 粗
-        const float sw_btn = ScaleDip(24.0f);
-        const float sh_btn = ScaleDip(18.0f);
-        const float sy_btn = style_y + (style_h - sh_btn) * 0.5f;
         for (int i = 0; i < 3; ++i) {
-            if (sx + sw_btn > max_x) break;
-            push_hit(static_cast<ToolbarBtn>(static_cast<uint8_t>(ToolbarBtn::kSize0) + i), kSizeLbls[i], sx, sy_btn, sw_btn, sh_btn);
-            sx += sw_btn + ScaleDip(3.0f);
+            if (x + item_w > max_x + 0.5f && x > start_x) {
+                x = start_x;
+                y += row_h;
+            }
+            push_hit(static_cast<ToolbarBtn>(static_cast<uint8_t>(ToolbarBtn::kSize0) + i), kSizeTips[i], x, y, item_w, item_h);
+            x += item_w + gap;
         }
     }
 
-    // 2. Main action toolbar
-    struct Spec { ToolbarBtn id; const wchar_t* label; float dip_w; };
+    // 2. Always-expanded auto-wrapping icon toolbar (ZERO "..." overflow menu!)
     const bool has_sel = live_text_active_ && ocr_ready_ && !selection_.IsEmpty();
-    std::vector<Spec> actions = {
-        {ToolbarBtn::kExtractText, live_text_active_ ? L"\u9000\u51FA\u9009\u5B57" : L"\u63D0\u53D6\u6587\u5B57", 62.0f},
-        {ToolbarBtn::kAnnotRect, L"\u753B\u6846", 40.0f},
-        {ToolbarBtn::kAnnotArrow, L"\u7BAD\u5934", 40.0f},
-        {ToolbarBtn::kAnnotBrush, L"\u753B\u7B14", 40.0f},
-        {ToolbarBtn::kAnnotText, L"\u6253\u5B57", 40.0f}
+    struct IconSpec { ToolbarBtn id; const wchar_t* tip; };
+    const IconSpec specs[kToolbarIconCount] = {
+        {ToolbarBtn::kExtractText, live_text_active_ ? L"\u9000\u51FA\u9009\u5B57" : L"\u63D0\u53D6\u6587\u5B57 (OCR)"},
+        {ToolbarBtn::kAnnotRect, L"\u753B\u6846"},
+        {ToolbarBtn::kAnnotArrow, L"\u7BAD\u5934"},
+        {ToolbarBtn::kAnnotBrush, L"\u753B\u7B14"},
+        {ToolbarBtn::kAnnotText, L"\u6253\u5B57"},
+        {ToolbarBtn::kAnnotUndo, L"\u64A4\u9500 (Ctrl+Z)"},
+        {ToolbarBtn::kCopyAction, has_sel ? L"\u590D\u5236\u9009\u4E2D\u6587\u5B57 (Ctrl+C)" : L"\u590D\u5236\u622A\u56FE (Ctrl+C)"},
+        {ToolbarBtn::kClose, L"\u5173\u95ED (Esc)"}
     };
-    if (annotations_.CanUndo()) {
-        actions.push_back({ToolbarBtn::kAnnotUndo, L"\u64A4\u9500", 40.0f});
-    }
-    if (has_sel) {
-        actions.push_back({ToolbarBtn::kCopyAction, L"\u590D\u5236\u9009\u4E2D", 62.0f});
-    } else if (!annotations_.Empty()) {
-        actions.push_back({ToolbarBtn::kCopyAction, L"\u590D\u5236\u622A\u56FE", 62.0f});
-    }
 
-    float total_w = 0.0f;
-    for (const auto& s : actions) total_w += ScaleDip(s.dip_w) + gap;
-    const bool all_fit = (start_x + total_w + close_w <= max_x + 0.5f);
-    const float right_reserve = all_fit ? (close_w + gap) : (more_w + gap + close_w + gap);
-    const float limit_x = max_x - right_reserve;
-
+    const float btn_w = ScaleDip(26.0f);
+    const float btn_h = ScaleDip(24.0f);
+    const float gap = ScaleDip(3.0f);
+    const float row_h = ScaleDip(static_cast<float>(kToolbarRowHeightDip));
     float x = start_x;
-    for (const auto& s : actions) {
-        const float bw = ScaleDip(s.dip_w);
-        if (x + bw > limit_x + 0.5f) break;
-        push_hit(s.id, s.label, x, tb_y + pad_y, bw, tb_h - pad_y * 2.0f);
-        x += bw + gap;
-    }
+    float y = tb_y + ScaleDip(3.0f) + (row_h - btn_h) * 0.5f;
 
-    const float close_x = std::max(x, max_x - close_w);
-    if (!all_fit) {
-        const float more_x = std::max(x, close_x - gap - more_w);
-        if (more_x + more_w <= close_x - 1.0f) {
-            push_hit(ToolbarBtn::kMore, L"\u22EF", more_x, tb_y + pad_y, more_w, tb_h - pad_y * 2.0f);
+    for (const auto& s : specs) {
+        if (x + btn_w > max_x + 0.5f && x > start_x) {
+            x = start_x;
+            y += row_h;
         }
+        push_hit(s.id, s.tip, x, y, btn_w, btn_h);
+        x += btn_w + gap;
     }
-    push_hit(ToolbarBtn::kClose, L"\u2715", close_x, tb_y + pad_y, close_w, tb_h - pad_y * 2.0f);
+}
+
+void LiveStickyWindow::DrawToolbarIcon(
+    ID2D1HwndRenderTarget* rt,
+    ToolbarBtn id,
+    const D2D1_RECT_F& r,
+    ID2D1SolidColorBrush* fg) const noexcept {
+    if (rt == nullptr || fg == nullptr) return;
+    const float cx = (r.left + r.right) * 0.5f;
+    const float cy = (r.top + r.bottom) * 0.5f;
+    const float u = std::min(r.right - r.left, r.bottom - r.top) * 0.30f;
+    const float sw = std::max(1.3f, ScaleDip(1.5f));
+
+    switch (id) {
+        case ToolbarBtn::kExtractText: {
+            // Scan frame corners + text lines (unmistakable OCR / Extract Text icon)
+            const float c = u * 0.45f;
+            rt->DrawLine(D2D1::Point2F(cx - u, cy - u + c), D2D1::Point2F(cx - u, cy - u), fg, sw);
+            rt->DrawLine(D2D1::Point2F(cx - u, cy - u), D2D1::Point2F(cx - u + c, cy - u), fg, sw);
+            rt->DrawLine(D2D1::Point2F(cx + u - c, cy - u), D2D1::Point2F(cx + u, cy - u), fg, sw);
+            rt->DrawLine(D2D1::Point2F(cx + u, cy - u), D2D1::Point2F(cx + u, cy - u + c), fg, sw);
+            rt->DrawLine(D2D1::Point2F(cx - u, cy + u - c), D2D1::Point2F(cx - u, cy + u), fg, sw);
+            rt->DrawLine(D2D1::Point2F(cx - u, cy + u), D2D1::Point2F(cx - u + c, cy + u), fg, sw);
+            rt->DrawLine(D2D1::Point2F(cx + u - c, cy + u), D2D1::Point2F(cx + u, cy + u), fg, sw);
+            rt->DrawLine(D2D1::Point2F(cx + u, cy + u), D2D1::Point2F(cx + u, cy + u - c), fg, sw);
+            // Inner text lines
+            rt->DrawLine(D2D1::Point2F(cx - u * 0.55f, cy - u * 0.30f), D2D1::Point2F(cx + u * 0.55f, cy - u * 0.30f), fg, sw);
+            rt->DrawLine(D2D1::Point2F(cx - u * 0.55f, cy + u * 0.05f), D2D1::Point2F(cx + u * 0.55f, cy + u * 0.05f), fg, sw);
+            rt->DrawLine(D2D1::Point2F(cx - u * 0.55f, cy + u * 0.40f), D2D1::Point2F(cx + u * 0.25f, cy + u * 0.40f), fg, sw);
+            break;
+        }
+        case ToolbarBtn::kAnnotRect: {
+            rt->DrawRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(cx - u, cy - u * 0.78f, cx + u, cy + u * 0.78f), 1.5f, 1.5f), fg, sw);
+            break;
+        }
+        case ToolbarBtn::kAnnotArrow: {
+            const D2D1_POINT_2F p0 = D2D1::Point2F(cx - u * 0.85f, cy + u * 0.85f);
+            const D2D1_POINT_2F p1 = D2D1::Point2F(cx + u * 0.85f, cy - u * 0.85f);
+            rt->DrawLine(p0, p1, fg, sw);
+            rt->DrawLine(p1, D2D1::Point2F(p1.x - u * 0.75f, p1.y), fg, sw);
+            rt->DrawLine(p1, D2D1::Point2F(p1.x, p1.y + u * 0.75f), fg, sw);
+            break;
+        }
+        case ToolbarBtn::kAnnotBrush: {
+            // Diagonal pencil body + tip
+            rt->DrawLine(D2D1::Point2F(cx - u * 0.55f, cy + u * 0.75f), D2D1::Point2F(cx + u * 0.70f, cy - u * 0.50f), fg, sw * 1.3f);
+            rt->DrawLine(D2D1::Point2F(cx - u * 0.85f, cy + u * 0.85f), D2D1::Point2F(cx - u * 0.50f, cy + u * 0.70f), fg, sw);
+            rt->DrawLine(D2D1::Point2F(cx + u * 0.35f, cy - u * 0.80f), D2D1::Point2F(cx + u * 0.80f, cy - u * 0.35f), fg, sw);
+            break;
+        }
+        case ToolbarBtn::kAnnotText: {
+            // Crisp capital T with serifs
+            rt->DrawLine(D2D1::Point2F(cx - u * 0.85f, cy - u * 0.80f), D2D1::Point2F(cx + u * 0.85f, cy - u * 0.80f), fg, sw * 1.15f);
+            rt->DrawLine(D2D1::Point2F(cx, cy - u * 0.80f), D2D1::Point2F(cx, cy + u * 0.85f), fg, sw * 1.15f);
+            rt->DrawLine(D2D1::Point2F(cx - u * 0.35f, cy + u * 0.85f), D2D1::Point2F(cx + u * 0.35f, cy + u * 0.85f), fg, sw);
+            break;
+        }
+        case ToolbarBtn::kAnnotUndo: {
+            // Curved left-turn undo arrow
+            const D2D1_POINT_2F tip = D2D1::Point2F(cx - u * 0.85f, cy - u * 0.20f);
+            rt->DrawLine(tip, D2D1::Point2F(tip.x + u * 0.50f, tip.y - u * 0.45f), fg, sw);
+            rt->DrawLine(tip, D2D1::Point2F(tip.x + u * 0.50f, tip.y + u * 0.45f), fg, sw);
+            rt->DrawLine(tip, D2D1::Point2F(cx + u * 0.45f, cy - u * 0.20f), fg, sw);
+            rt->DrawLine(D2D1::Point2F(cx + u * 0.45f, cy - u * 0.20f), D2D1::Point2F(cx + u * 0.80f, cy + u * 0.15f), fg, sw);
+            rt->DrawLine(D2D1::Point2F(cx + u * 0.80f, cy + u * 0.15f), D2D1::Point2F(cx + u * 0.80f, cy + u * 0.65f), fg, sw);
+            rt->DrawLine(D2D1::Point2F(cx + u * 0.80f, cy + u * 0.65f), D2D1::Point2F(cx + u * 0.20f, cy + u * 0.65f), fg, sw);
+            break;
+        }
+        case ToolbarBtn::kCopyAction: {
+            // Two overlapping sheets (universal Copy icon)
+            rt->DrawRectangle(D2D1::RectF(cx - u * 0.75f, cy - u * 0.85f, cx + u * 0.35f, cy + u * 0.35f), fg, sw * 0.9f);
+            rt->DrawRectangle(D2D1::RectF(cx - u * 0.25f, cy - u * 0.35f, cx + u * 0.85f, cy + u * 0.85f), fg, sw);
+            break;
+        }
+        case ToolbarBtn::kClose: {
+            const float d = u * 0.72f;
+            rt->DrawLine(D2D1::Point2F(cx - d, cy - d), D2D1::Point2F(cx + d, cy + d), fg, sw * 1.1f);
+            rt->DrawLine(D2D1::Point2F(cx + d, cy - d), D2D1::Point2F(cx - d, cy + d), fg, sw * 1.1f);
+            break;
+        }
+        default:
+            break;
+    }
 }
 
 void LiveStickyWindow::Render() noexcept {
@@ -228,15 +328,12 @@ void LiveStickyWindow::Render() noexcept {
     rt_->BeginDraw();
     rt_->Clear(Rgba(15, 23, 42));
 
-    // 1. Original high-DPI screenshot bitmap (1:1 aspect ratio)
     if (image_bitmap_) {
         rt_->DrawBitmap(image_bitmap_.Get(), img_rc, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
     }
 
-    // 2. Vector annotations layer (Rect, Arrow, Brush, Text)
     RenderAnnotationsLayer(rt_.Get(), img_rc);
 
-    // 3. Live Text OCR underlines & drag-selection highlight layer
     if (live_text_active_ && ocr_ready_ && img_w_ > 0 && img_h_ > 0) {
         const float sx = (img_rc.right - img_rc.left) / static_cast<float>(img_w_);
         const float sy = (img_rc.bottom - img_rc.top) / static_cast<float>(img_h_);
@@ -251,7 +348,6 @@ void LiveStickyWindow::Render() noexcept {
                 rt_->DrawLine(D2D1::Point2F(lx0, ly), D2D1::Point2F(lx1, ly), hint_brush.Get(), 1.0f);
             }
         }
-
         if (!selection_.IsEmpty()) {
             const auto rects = ComputeSelectionHighlightRects(ocr_doc_, selection_);
             ComPtr<ID2D1SolidColorBrush> sel_brush;
@@ -269,22 +365,21 @@ void LiveStickyWindow::Render() noexcept {
         }
     }
 
-    // 4. Contextual style bar + bottom toolbar + transient status pill
     if (style_h > 4.0f) {
         RenderStyleBar(rt_.Get(), style_y, static_cast<float>(rt_w_), style_h);
     }
     RenderToolbar(rt_.Get(), tb_y, static_cast<float>(rt_w_), tb_h);
+
+    const D2D1_RECT_F area_rc = D2D1::RectF(
+        static_cast<float>(kFramePadPx), static_cast<float>(kFramePadPx),
+        static_cast<float>(rt_w_ - kFramePadPx), style_y);
     if (status_visible_ && !status_text_.empty()) {
-        RenderStatusPill(
-            rt_.Get(),
-            D2D1::RectF(
-                static_cast<float>(kFramePadPx),
-                static_cast<float>(kFramePadPx),
-                static_cast<float>(rt_w_ - kFramePadPx),
-                style_y));
+        RenderStatusPill(rt_.Get(), area_rc);
+    }
+    if (hover_btn_ != ToolbarBtn::kNone) {
+        RenderHoverTooltip(rt_.Get(), area_rc);
     }
 
-    // 5. Outer accent frame
     const D2D1_COLOR_F border_col = (active_tool_ != AnnotationTool::kNone)
         ? Rgba(239, 68, 68)
         : (live_text_active_ ? Rgba(20, 184, 166) : Rgba(71, 85, 105));
@@ -303,84 +398,64 @@ void LiveStickyWindow::Render() noexcept {
 }
 
 void LiveStickyWindow::RenderStyleBar(ID2D1HwndRenderTarget* rt, float top_px, float width_px, float height_px) noexcept {
-    ComPtr<ID2D1SolidColorBrush> bar_bg, ring_br, btn_bg, btn_act, txt_br;
+    ComPtr<ID2D1SolidColorBrush> bar_bg, ring_br, dot_br, act_bg;
     rt->CreateSolidColorBrush(Rgba(24, 30, 40), bar_bg.ReleaseAndGetAddressOf());
     rt->CreateSolidColorBrush(Rgba(248, 250, 252), ring_br.ReleaseAndGetAddressOf());
-    rt->CreateSolidColorBrush(Rgba(38, 49, 66), btn_bg.ReleaseAndGetAddressOf());
-    rt->CreateSolidColorBrush(Rgba(59, 130, 246), btn_act.ReleaseAndGetAddressOf());
-    rt->CreateSolidColorBrush(Rgba(241, 245, 249), txt_br.ReleaseAndGetAddressOf());
+    rt->CreateSolidColorBrush(Rgba(203, 213, 225), dot_br.ReleaseAndGetAddressOf());
+    rt->CreateSolidColorBrush(Rgba(59, 130, 246), act_bg.ReleaseAndGetAddressOf());
     if (bar_bg) {
         rt->FillRectangle(D2D1::RectF(0.0f, top_px, width_px, top_px + height_px), bar_bg.Get());
     }
 
-    ComPtr<IDWriteTextFormat> fmt;
-    if (d2d_shared_ != nullptr && d2d_shared_->DWriteFactory() != nullptr) {
-        (void)d2d_shared_->DWriteFactory()->CreateTextFormat(
-            L"Microsoft YaHei UI", nullptr,
-            DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-            ScaleDip(10.5f), L"zh-CN", fmt.ReleaseAndGetAddressOf());
-        if (fmt) {
-            fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-            fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        }
-    }
-
     for (const auto& hit : toolbar_hits_) {
         const uint8_t code = static_cast<uint8_t>(hit.id);
+        const float cx = (hit.rect.left + hit.rect.right) * 0.5f;
+        const float cy = (hit.rect.top + hit.rect.bottom) * 0.5f;
         if (code >= static_cast<uint8_t>(ToolbarBtn::kColor0) && code <= static_cast<uint8_t>(ToolbarBtn::kColor5)) {
             const int ci = code - static_cast<uint8_t>(ToolbarBtn::kColor0);
             const auto c = kAnnotationPalette[static_cast<size_t>(ci)];
             ComPtr<ID2D1SolidColorBrush> sw;
             rt->CreateSolidColorBrush(Rgba(c.r, c.g, c.b), sw.ReleaseAndGetAddressOf());
-            const float cx = (hit.rect.left + hit.rect.right) * 0.5f;
-            const float cy = (hit.rect.top + hit.rect.bottom) * 0.5f;
-            const float rad = (hit.rect.right - hit.rect.left) * 0.42f;
+            const float rad = ScaleDip(6.0f);
             if (sw) rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rad, rad), sw.Get());
             if (ci == color_index_ && ring_br) {
-                rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rad + 1.8f, rad + 1.8f), ring_br.Get(), 1.8f);
+                rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rad + 1.8f, rad + 1.8f), ring_br.Get(), 1.6f);
             }
         } else if (code >= static_cast<uint8_t>(ToolbarBtn::kSize0) && code <= static_cast<uint8_t>(ToolbarBtn::kSize2)) {
             const int si = code - static_cast<uint8_t>(ToolbarBtn::kSize0);
             D2D1_RECT_F r = D2D1::RectF(
                 static_cast<float>(hit.rect.left), static_cast<float>(hit.rect.top),
                 static_cast<float>(hit.rect.right), static_cast<float>(hit.rect.bottom));
-            ID2D1SolidColorBrush* fill = (si == size_preset_) ? btn_act.Get() : btn_bg.Get();
-            if (fill) rt->FillRoundedRectangle(D2D1::RoundedRect(r, 3.0f, 3.0f), fill);
-            if (fmt && txt_br) {
-                rt->DrawText(hit.label, static_cast<UINT32>(std::wcslen(hit.label)), fmt.Get(), r, txt_br.Get());
+            if (si == size_preset_ && act_bg) {
+                rt->FillRoundedRectangle(D2D1::RoundedRect(r, 3.0f, 3.0f), act_bg.Get());
             }
+            const float r_dot = ScaleDip((si == 0) ? 2.2f : ((si == 1) ? 3.8f : 5.6f));
+            ID2D1SolidColorBrush* dbr = (si == size_preset_) ? ring_br.Get() : dot_br.Get();
+            if (dbr) rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r_dot, r_dot), dbr);
         }
     }
 }
 
 void LiveStickyWindow::RenderToolbar(ID2D1HwndRenderTarget* rt, float top_px, float width_px, float height_px) noexcept {
-    ComPtr<ID2D1SolidColorBrush> bar_bg, btn_bg, btn_hover, btn_active, btn_annot, btn_copy, txt_br;
+    ComPtr<ID2D1SolidColorBrush> bar_bg, btn_bg, btn_hover, btn_active, btn_annot, btn_copy, fg_on, fg_dim;
     rt->CreateSolidColorBrush(Rgba(18, 22, 29), bar_bg.ReleaseAndGetAddressOf());
     rt->CreateSolidColorBrush(Rgba(30, 41, 59), btn_bg.ReleaseAndGetAddressOf());
     rt->CreateSolidColorBrush(Rgba(51, 65, 85), btn_hover.ReleaseAndGetAddressOf());
     rt->CreateSolidColorBrush(Rgba(20, 184, 166), btn_active.ReleaseAndGetAddressOf());
     rt->CreateSolidColorBrush(Rgba(220, 38, 38), btn_annot.ReleaseAndGetAddressOf());
     rt->CreateSolidColorBrush(Rgba(37, 99, 235), btn_copy.ReleaseAndGetAddressOf());
-    rt->CreateSolidColorBrush(Rgba(241, 245, 249), txt_br.ReleaseAndGetAddressOf());
+    rt->CreateSolidColorBrush(Rgba(241, 245, 249), fg_on.ReleaseAndGetAddressOf());
+    rt->CreateSolidColorBrush(Rgba(100, 116, 139), fg_dim.ReleaseAndGetAddressOf());
     if (bar_bg) {
         rt->FillRectangle(D2D1::RectF(0.0f, top_px, width_px, top_px + height_px), bar_bg.Get());
     }
 
-    ComPtr<IDWriteTextFormat> fmt;
-    if (d2d_shared_ == nullptr ||
-        FAILED(d2d_shared_->DWriteFactory()->CreateTextFormat(
-            L"Microsoft YaHei UI", nullptr,
-            DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-            ScaleDip(11.5f), L"zh-CN", fmt.ReleaseAndGetAddressOf()))) {
-        return;
-    }
-    fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-    fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-
+    const bool has_sel = live_text_active_ && ocr_ready_ && !selection_.IsEmpty();
     for (const auto& hit : toolbar_hits_) {
         const uint8_t code = static_cast<uint8_t>(hit.id);
         if (code >= static_cast<uint8_t>(ToolbarBtn::kColor0)) continue;
 
+        const bool undo_disabled = (hit.id == ToolbarBtn::kAnnotUndo && !annotations_.CanUndo());
         ID2D1SolidColorBrush* fill = btn_bg.Get();
         if (hit.id == ToolbarBtn::kExtractText && live_text_active_) {
             fill = btn_active.Get();
@@ -389,19 +464,54 @@ void LiveStickyWindow::RenderToolbar(ID2D1HwndRenderTarget* rt, float top_px, fl
                    (hit.id == ToolbarBtn::kAnnotBrush && active_tool_ == AnnotationTool::kBrush) ||
                    (hit.id == ToolbarBtn::kAnnotText && active_tool_ == AnnotationTool::kText)) {
             fill = btn_annot.Get();
-        } else if (hit.id == ToolbarBtn::kCopyAction) {
+        } else if (hit.id == ToolbarBtn::kCopyAction && (has_sel || !annotations_.Empty())) {
             fill = (hover_btn_ == hit.id) ? btn_active.Get() : btn_copy.Get();
-        } else if (hover_btn_ == hit.id) {
+        } else if (hover_btn_ == hit.id && !undo_disabled) {
             fill = btn_hover.Get();
         }
         D2D1_RECT_F r = D2D1::RectF(
             static_cast<float>(hit.rect.left), static_cast<float>(hit.rect.top),
             static_cast<float>(hit.rect.right), static_cast<float>(hit.rect.bottom));
         if (fill) rt->FillRoundedRectangle(D2D1::RoundedRect(r, 4.0f, 4.0f), fill);
-        if (txt_br) {
-            rt->DrawText(hit.label, static_cast<UINT32>(std::wcslen(hit.label)), fmt.Get(), r, txt_br.Get());
+        DrawToolbarIcon(rt, hit.id, r, undo_disabled ? fg_dim.Get() : fg_on.Get());
+    }
+}
+
+void LiveStickyWindow::RenderHoverTooltip(ID2D1HwndRenderTarget* rt, const D2D1_RECT_F& area_rect) const noexcept {
+    if (d2d_shared_ == nullptr || d2d_shared_->DWriteFactory() == nullptr) return;
+    const wchar_t* tip = nullptr;
+    for (const auto& hit : toolbar_hits_) {
+        if (hit.id == hover_btn_) {
+            tip = hit.tooltip;
+            break;
         }
     }
+    if (tip == nullptr || tip[0] == L'\0') return;
+    const size_t tlen = std::wcslen(tip);
+
+    ComPtr<IDWriteTextFormat> fmt;
+    if (FAILED(d2d_shared_->DWriteFactory()->CreateTextFormat(
+            L"Microsoft YaHei UI", nullptr,
+            DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+            ScaleDip(11.0f), L"zh-CN", fmt.ReleaseAndGetAddressOf()))) {
+        return;
+    }
+    fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+    fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+
+    const float pill_w = std::min(area_rect.right - area_rect.left - 8.0f,
+                                  ScaleDip(static_cast<float>(tlen) * 9.5f + 18.0f));
+    const float pill_h = ScaleDip(22.0f);
+    const float cx = (area_rect.left + area_rect.right) * 0.5f;
+    const float bot = area_rect.bottom - 4.0f;
+    D2D1_RECT_F pr = D2D1::RectF(cx - pill_w * 0.5f, std::max(area_rect.top + 2.0f, bot - pill_h),
+                                 cx + pill_w * 0.5f, bot);
+
+    ComPtr<ID2D1SolidColorBrush> bg, fg;
+    rt->CreateSolidColorBrush(Rgba(15, 23, 42, 0.90f), bg.ReleaseAndGetAddressOf());
+    rt->CreateSolidColorBrush(Rgba(241, 245, 249), fg.ReleaseAndGetAddressOf());
+    if (bg) rt->FillRoundedRectangle(D2D1::RoundedRect(pr, 4.0f, 4.0f), bg.Get());
+    if (fg) rt->DrawText(tip, static_cast<UINT32>(tlen), fmt.Get(), pr, fg.Get());
 }
 
 void LiveStickyWindow::RenderStatusPill(ID2D1HwndRenderTarget* rt, const D2D1_RECT_F& area_rect) noexcept {

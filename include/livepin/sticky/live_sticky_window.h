@@ -43,8 +43,8 @@ struct StickyCreateOptions {
 class LiveStickyWindow {
 public:
     static constexpr int32_t kFramePadPx = 2;
-    static constexpr int32_t kToolbarHeightDip = 34;
-    static constexpr int32_t kStyleBarHeightDip = 26;
+    static constexpr int32_t kToolbarRowHeightDip = 28;
+    static constexpr int32_t kStyleBarRowHeightDip = 24;
 
     using CloseCallback = std::function<void(uint32_t session_id, bool close_all)>;
 
@@ -78,8 +78,7 @@ private:
         kAnnotText = 5,
         kAnnotUndo = 6,
         kCopyAction = 7,
-        kMore = 8,
-        kClose = 9,
+        kClose = 8,
         kColor0 = 20,
         kColor1 = 21,
         kColor2 = 22,
@@ -94,7 +93,7 @@ private:
     struct ToolbarHit {
         ToolbarBtn id = ToolbarBtn::kNone;
         RECT rect{};
-        const wchar_t* label = L"";
+        const wchar_t* tooltip = L"";
     };
 
     static constexpr UINT kMsgOcrCompleted = WM_APP + 0x410;
@@ -116,7 +115,11 @@ private:
         float sy) const noexcept;
     void RenderStyleBar(ID2D1HwndRenderTarget* rt, float top_px, float width_px, float height_px) noexcept;
     void RenderToolbar(ID2D1HwndRenderTarget* rt, float top_px, float width_px, float height_px) noexcept;
+    void DrawToolbarIcon(ID2D1HwndRenderTarget* rt, ToolbarBtn id, const D2D1_RECT_F& r, ID2D1SolidColorBrush* fg) const noexcept;
     void RenderStatusPill(ID2D1HwndRenderTarget* rt, const D2D1_RECT_F& area_rect) noexcept;
+    void RenderHoverTooltip(ID2D1HwndRenderTarget* rt, const D2D1_RECT_F& area_rect) const noexcept;
+    int32_t ComputeToolbarHeightPx(int32_t win_w_px) const noexcept;
+    int32_t ComputeStyleBarHeightPx(int32_t win_w_px) const noexcept;
     void ComputeLayoutMetrics(D2D1_RECT_F* out_img_rc, float* out_style_y, float* out_style_h, float* out_tb_y, float* out_tb_h) const noexcept;
     void RebuildToolbarButtons(float style_y, float style_h, float tb_y, float width_px, float tb_h) noexcept;
     bool ScreenToImageCoords(int32_t client_x, int32_t client_y, float* out_ix, float* out_iy) const noexcept;

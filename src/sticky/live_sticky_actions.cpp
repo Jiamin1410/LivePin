@@ -132,12 +132,10 @@ void LiveStickyWindow::ApplyWindowOpacity() noexcept {
 void LiveStickyWindow::ResizeWindowForLayout(int32_t target_img_w, int32_t target_img_h) noexcept {
     if (!hwnd_.IsValid()) return;
     const PhysicalRect cur = QueryRectPx(hwnd_.Get());
-    const int32_t tb_h = static_cast<int32_t>(std::lround(ScaleDip(static_cast<float>(kToolbarHeightDip))));
-    const int32_t st_h = (active_tool_ != AnnotationTool::kNone)
-                             ? static_cast<int32_t>(std::lround(ScaleDip(static_cast<float>(kStyleBarHeightDip))))
-                             : 0;
-    const int32_t min_w = static_cast<int32_t>(std::lround(ScaleDip(114.0f)));
+    const int32_t min_w = static_cast<int32_t>(std::lround(ScaleDip(104.0f)));
     const int32_t nw = std::max(min_w, target_img_w + kFramePadPx * 2);
+    const int32_t tb_h = ComputeToolbarHeightPx(nw);
+    const int32_t st_h = ComputeStyleBarHeightPx(nw);
     const int32_t nh = std::max<int32_t>(64, target_img_h + kFramePadPx * 2 + tb_h + st_h);
     const int32_t cx = cur.x + cur.width / 2;
     const int32_t cy = cur.y + cur.height / 2;

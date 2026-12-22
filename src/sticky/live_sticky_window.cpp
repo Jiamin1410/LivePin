@@ -80,9 +80,9 @@ Status LiveStickyWindow::Create(
     dpi_ = (mi >= 0) ? monitors[static_cast<size_t>(mi)].dpi_x : QuerySystemDpi();
     const PhysicalRect wa = (mi >= 0) ? monitors[static_cast<size_t>(mi)].work_area : PhysicalRect{};
 
-    const int32_t tb_h = static_cast<int32_t>(std::lround(ScaleDip(static_cast<float>(kToolbarHeightDip))));
-    const int32_t min_w = static_cast<int32_t>(std::lround(ScaleDip(114.0f)));
+    const int32_t min_w = static_cast<int32_t>(std::lround(ScaleDip(104.0f)));
     const int32_t win_w = std::max(min_w, img_w_ + kFramePadPx * 2);
+    const int32_t tb_h = ComputeToolbarHeightPx(win_w);
     const int32_t win_h = std::max<int32_t>(64, img_h_ + kFramePadPx * 2 + tb_h);
 
     PhysicalRect bounds{options.source_rect.x - kFramePadPx + 14, options.source_rect.y - kFramePadPx + 14, win_w, win_h};
@@ -366,12 +366,6 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
                 case ToolbarBtn::kCopyAction:
                     CopySelectedTextOrImage();
                     break;
-                case ToolbarBtn::kMore: {
-                    POINT spt = pt;
-                    ::ClientToScreen(hwnd, &spt);
-                    ShowContextMenu(spt);
-                    break;
-                }
                 case ToolbarBtn::kClose:
                     if (on_close_) on_close_(session_id_, false);
                     break;

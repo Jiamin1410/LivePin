@@ -4,6 +4,14 @@ All notable changes to **Project 001 (`LivePin`)** are documented in this file.
 
 ---
 
+## [1.2.1] — 2026-12-22 (Always-Expanded Vector Icon Toolbar)
+
+### Changed
+- **Zero-Overflow Vector Icon Toolbar**: replaced text labels and the `⋯` overflow menu on `LiveStickyWindow` with 8 crisp Direct2D vector icons (`提取文字`, `画框`, `箭头`, `画笔`, `打字`, `撤销`, `复制`, `关闭`) that automatically wrap into multiple compact rows on narrow screenshots so every tool is always 1 click away.
+- **Hover Tooltips & Dot Style Bar**: added instant hover tooltip pills above the toolbar and compact auto-wrapping color/thickness dots.
+
+---
+
 ## [1.2.0] — 2026-12-22 (Snipaste-Style Screenshot Annotation Tools)
 
 ### Added
