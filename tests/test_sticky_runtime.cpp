@@ -154,6 +154,25 @@ void TestStickyClipboardAndLifecycleZeroLeak() {
     LP_EXPECT_TRUE(usr1 <= usr0);
 
     mgr.Shutdown();
+
+    // 3. Narrow vertical capture (e.g. 180x540 sidebar) must NOT widen or stretch to 540px
+    livepin::D2dSharedResources d2d;
+    LP_EXPECT_TRUE(d2d.EnsureInitialized().ok());
+    livepin::OcrEngineManager ocr;
+    livepin::LiveStickyWindow narrow_win;
+    livepin::StickyCreateOptions narrow_opt{};
+    narrow_opt.session_id = 999;
+    narrow_opt.source_rect = {100, 80, 180, 540};
+    narrow_opt.image_width = 180;
+    narrow_opt.image_height = 540;
+    narrow_opt.bgra_pixels.assign(180u * 540u * 4u, 220u);
+    LP_EXPECT_TRUE(narrow_win.Create(hi, &d2d, &ocr, std::move(narrow_opt), nullptr).ok());
+    PumpMessages();
+    RECT nrc{};
+    LP_EXPECT_TRUE(::GetWindowRect(narrow_win.Hwnd(), &nrc) != FALSE);
+    const int narrow_win_w = nrc.right - nrc.left;
+    LP_EXPECT_EQ(narrow_win_w, 180 + 2 * 2);  // Exact image width + 2px border on each side
+    narrow_win.Destroy();
 }
 
 }  // namespace

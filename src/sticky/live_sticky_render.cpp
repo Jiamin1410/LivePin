@@ -84,14 +84,26 @@ void LiveStickyWindow::ComputeLayoutMetrics(
     const float ch = static_cast<float>(std::max<int32_t>(1, rt_h_));
     const float pad = static_cast<float>(kFramePadPx);
 
-    const float img_w = std::max(1.0f, cw - pad * 2.0f - drawer_w);
-    const float img_h = std::max(1.0f, ch - pad * 2.0f - tb_h);
-    if (out_img_rc != nullptr) {
-        *out_img_rc = D2D1::RectF(pad, pad, pad + img_w, pad + img_h);
+    const float avail_w = std::max(1.0f, cw - pad * 2.0f - drawer_w);
+    const float avail_h = std::max(1.0f, ch - pad * 2.0f - tb_h);
+    float draw_w = avail_w;
+    float draw_h = avail_h;
+    if (img_w_ > 0 && img_h_ > 0) {
+        // Strictly preserve aspect ratio so narrow or tiny captures are never stretched.
+        const float fit = std::min(
+            avail_w / static_cast<float>(img_w_),
+            avail_h / static_cast<float>(img_h_));
+        draw_w = std::max(1.0f, std::round(static_cast<float>(img_w_) * fit));
+        draw_h = std::max(1.0f, std::round(static_cast<float>(img_h_) * fit));
     }
-    if (out_tb_y != nullptr) *out_tb_y = pad + img_h;
+    const float img_x = pad + std::floor((avail_w - draw_w) * 0.5f);
+    const float img_y = pad + std::floor((avail_h - draw_h) * 0.5f);
+    if (out_img_rc != nullptr) {
+        *out_img_rc = D2D1::RectF(img_x, img_y, img_x + draw_w, img_y + draw_h);
+    }
+    if (out_tb_y != nullptr) *out_tb_y = pad + avail_h;
     if (out_tb_h != nullptr) *out_tb_h = tb_h;
-    if (out_drawer_x != nullptr) *out_drawer_x = pad + img_w;
+    if (out_drawer_x != nullptr) *out_drawer_x = pad + avail_w;
     if (out_drawer_w != nullptr) *out_drawer_w = drawer_w;
 }
 
@@ -167,39 +179,61 @@ void LiveStickyWindow::DiscardRenderTarget() noexcept {
 void LiveStickyWindow::RebuildToolbarButtons(float top_px, float width_px, float height_px) noexcept {
     toolbar_hits_.clear();
     struct Spec { ToolbarBtn id; const wchar_t* label; float dip_w; };
-    static const Spec kSpecs[] = {
+    static const Spec kActions[] = {
         {ToolbarBtn::kLiveText, L"\u6587\u5B57", 44.0f},         // 文字
         {ToolbarBtn::kCopyAllText, L"\u5168\u6587", 44.0f},      // 全文
         {ToolbarBtn::kTableExcel, L"Excel", 48.0f},
         {ToolbarBtn::kTableMarkdown, L"MD", 36.0f},
         {ToolbarBtn::kTranslate, L"\u7FFB\u8BD1", 44.0f},        // 翻译
         {ToolbarBtn::kBilingualDrawer, L"\u5BF9\u7167", 44.0f},  // 对照
-        {ToolbarBtn::kCopyImage, L"\u539F\u56FE", 44.0f},        // 原图
-        {ToolbarBtn::kClose, L"\u2715", 28.0f}
+        {ToolbarBtn::kCopyImage, L"\u539F\u56FE", 44.0f}         // 原图
     };
 
     const float gap = ScaleDip(4.0f);
     const float pad_y = ScaleDip(4.0f);
-    float x = static_cast<float>(kFramePadPx) + ScaleDip(6.0f);
+    const float close_w = ScaleDip(26.0f);
+    const float more_w = ScaleDip(28.0f);
+    const float start_x = static_cast<float>(kFramePadPx) + ScaleDip(6.0f);
     const float max_x = width_px - static_cast<float>(kFramePadPx) - ScaleDip(4.0f);
 
-    for (const auto& s : kSpecs) {
-        const float bw = ScaleDip(s.dip_w);
-        if (x + bw > max_x && s.id != ToolbarBtn::kClose) {
-            continue;
-        }
-        const float bx = (s.id == ToolbarBtn::kClose) ? std::max(x, max_x - bw) : x;
+    auto push_btn = [&](ToolbarBtn id, const wchar_t* label, float bx, float bw) {
         ToolbarHit hit{};
-        hit.id = s.id;
-        hit.label = s.label;
+        hit.id = id;
+        hit.label = label;
         hit.rect = RECT{
             static_cast<LONG>(std::lround(bx)),
             static_cast<LONG>(std::lround(top_px + pad_y)),
             static_cast<LONG>(std::lround(bx + bw)),
             static_cast<LONG>(std::lround(top_px + height_px - pad_y))};
         toolbar_hits_.push_back(hit);
-        x = bx + bw + gap;
+    };
+
+    float total_actions_w = 0.0f;
+    for (const auto& s : kActions) {
+        total_actions_w += ScaleDip(s.dip_w) + gap;
     }
+    const bool all_fit = (start_x + total_actions_w + close_w <= max_x + 0.5f);
+    const float right_reserve = all_fit ? (close_w + gap) : (more_w + gap + close_w + gap);
+    const float action_limit_x = max_x - right_reserve;
+
+    float x = start_x;
+    for (const auto& s : kActions) {
+        const float bw = ScaleDip(s.dip_w);
+        if (x + bw > action_limit_x + 0.5f) {
+            break;
+        }
+        push_btn(s.id, s.label, x, bw);
+        x += bw + gap;
+    }
+
+    const float close_x = std::max(x, max_x - close_w);
+    if (!all_fit) {
+        const float more_x = std::max(x, close_x - gap - more_w);
+        if (more_x + more_w <= close_x - 1.0f) {
+            push_btn(ToolbarBtn::kMore, L"\u22EF", more_x, more_w);  // ⋯
+        }
+    }
+    push_btn(ToolbarBtn::kClose, L"\u2715", close_x, close_w);
 }
 
 void LiveStickyWindow::Render() noexcept {
@@ -260,13 +294,21 @@ void LiveStickyWindow::Render() noexcept {
 
     // 4. Optional side bilingual drawer
     if (show_drawer_ && drawer_w > 10.0f) {
-        RenderBilingualDrawer(rt_.Get(), drawer_x, img_rc.top, drawer_w, img_rc.bottom - img_rc.top);
+        RenderBilingualDrawer(
+            rt_.Get(), drawer_x, static_cast<float>(kFramePadPx),
+            drawer_w, std::max(1.0f, tb_y - static_cast<float>(kFramePadPx)));
     }
 
     // 5. Compact bottom toolbar & transient status pill
     RenderToolbar(rt_.Get(), tb_y, static_cast<float>(rt_w_), tb_h);
     if (status_visible_ && !status_text_.empty()) {
-        RenderStatusPill(rt_.Get(), img_rc);
+        RenderStatusPill(
+            rt_.Get(),
+            D2D1::RectF(
+                static_cast<float>(kFramePadPx),
+                static_cast<float>(kFramePadPx),
+                drawer_x,
+                tb_y));
     }
 
     // 6. Outer accent frame

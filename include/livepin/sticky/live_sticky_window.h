@@ -83,7 +83,8 @@ private:
         kTranslate = 5,
         kBilingualDrawer = 6,
         kCopyImage = 7,
-        kClose = 8
+        kClose = 8,
+        kMore = 9
     };
 
     enum class PendingOcrAction : uint8_t {
