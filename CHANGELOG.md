@@ -4,6 +4,20 @@ All notable changes to **Project 001 (`LivePin`)** are documented in this file.
 
 ---
 
+## [1.7.2] — 2026-12-23 (Frozen Screenshot Capture, Static Portable Runtime & Full-OCR Release Bundle)
+
+### Added
+- **Live Chinese / English UI Language Switching**: instant in-place i18n switching across tray, selector overlay, sticky toolbar, PiP, GIF HUD, settings, and recent captures.
+- **Crash/Hang Diagnostic Report Writer & UI Hang Watchdog**: automatic crash/freeze diagnostics and one-click tray export.
+- **Re-Editable Text Annotations**: double-click existing text annotations on `LiveStickyWindow` to edit in place.
+- **Automated Full-OCR Release Packaging in CI**: GitHub Releases now ship both `LivePin-v1.7.2-win64-portable.zip` and `LivePin-v1.7.2-win64-full-ocr.zip` (with bundled PP-OCRv4 models & `onnxruntime.dll`) alongside a unified `SHA256SUMS.txt`.
+
+### Fixed
+- **Frozen Screenshot WYSIWYG Parity**: static screenshot actions (`LiveSticky`, `CopyImage`, `SaveImage`) now crop pixels directly from the frozen `DesktopSnapshot` captured at hotkey press rather than re-capturing the live desktop on confirm, preserving transient popups/flashes even if they disappear while dragging.
+- **Portable Zero-External-DLL Linkage**: added `-static` to MinGW linker options so `libwinpthread`, `libgcc`, and `libstdc++` are statically linked into `LivePin.exe` (resolving missing `libwinpthread-1.dll` errors on clean Windows systems), enforced by an automated `objdump` import gate in CI and `tools/package.ps1`.
+
+---
+
 ## [1.7.1] — 2026-12-22 (Privacy Redaction Hardening, Async Smart Watch & CI Gate Fixes)
 
 ### Fixed
