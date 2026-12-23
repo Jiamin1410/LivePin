@@ -4,6 +4,15 @@ All notable changes to **Project 001 (`LivePin`)** are documented in this file.
 
 ---
 
+## [1.7.3] — 2026-12-23 (Windows 10 Cross-Window PiP Anti-Recursion & Zero-Flicker Zoom)
+
+### Fixed
+- **Windows 10 Fallback PiP Self-Capture Recursion**: fixed an infinite hall-of-mirrors feedback loop on Windows 10 (including 22H2 / 19045) when a Live PiP selection spans multiple windows and falls back to `kFixedScreenCapture`. Now verifies `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` before and after `ShowWindow` (and across opacity / Boss Key transitions), runs a 3-tick runtime pixel border self-capture probe (`DetectSelfBorderInCapturedFrame`), automatically downgrades from `UpdateLayeredWindow` to a standard double-buffered `WM_PAINT` surface on OS/driver conflicts, and falls back to non-overlapping placement (`ComputeNonOverlappingPipBounds`) + overlap anti-recursion gating if OS exclusion is unavailable.
+- **Flicker-Free Cross-Window PiP Wheel Zoom**: pre-renders scaled fallback frames before `DwmFlush()` for both atomic `UpdateLayeredWindow` commits and inline `WM_WINDOWPOSCHANGED` `BitBlt` commits on non-ULW fallback surfaces.
+- **Occlusion-Aware Window Target Matching**: improved custom-drag target window binding (`FindBestWindowForSelectionRect`) to pick the top-level window with the largest unoccluded visible overlap inside the selection rectangle rather than a single center point, preventing unintended fallback when a selection mostly belongs to one window.
+
+---
+
 ## [1.7.2] — 2026-12-23 (Frozen Screenshot Capture, Static Portable Runtime & Full-OCR Release Bundle)
 
 ### Added
