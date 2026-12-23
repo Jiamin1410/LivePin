@@ -34,7 +34,7 @@ foreach ($item in $assets) {
         continue
     }
     Write-Host "  [DL] Downloading $($item.Name) ..."
-    curl.exe -fsSL -o $dest $item.Url
+    curl.exe -fsSL --retry 3 --retry-delay 2 -o $dest $item.Url
     if ($LASTEXITCODE -ne 0) { throw "Failed to download $($item.Name)" }
     $hash = (Get-FileHash -Path $dest -Algorithm SHA256).Hash
     Write-Host "  [OK] Saved $($item.Name) (SHA256: $($hash.Substring(0, 16))...)"
@@ -48,7 +48,7 @@ if (-not (Test-Path $ortDll)) {
     try {
         $zipPath = Join-Path $tmpDir "ort.zip"
         $ortUrl = "https://github.com/microsoft/onnxruntime/releases/download/v1.20.1/onnxruntime-win-x64-1.20.1.zip"
-        curl.exe -fsSL -o $zipPath $ortUrl
+        curl.exe -fsSL --retry 3 --retry-delay 2 -o $zipPath $ortUrl
         if ($LASTEXITCODE -ne 0) { throw "Failed to download ONNX Runtime" }
         $extDir = Join-Path $tmpDir "ext"
         Expand-Archive -Path $zipPath -DestinationPath $extDir -Force

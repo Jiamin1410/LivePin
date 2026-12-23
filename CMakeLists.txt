@@ -77,6 +77,7 @@ if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     target_link_options(
         livepin_build_flags
         INTERFACE
+            -static
             -static-libgcc
             -static-libstdc++
             $<$<CONFIG:Release>:-Wl,--gc-sections>

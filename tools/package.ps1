@@ -47,6 +47,21 @@ if (-not (Test-Path $exePath)) {
     throw "Release binary not found at $exePath"
 }
 
+# Verify portable executable has zero external MinGW runtime DLL dependencies (e.g. libwinpthread-1.dll)
+$objdump = Get-Command objdump.exe -ErrorAction SilentlyContinue
+if ($objdump) {
+    $dllImports = & $objdump.Source -p $exePath | Select-String "DLL Name:" | ForEach-Object {
+        ($_ -split "DLL Name:\s*")[1].Trim()
+    }
+    $forbidden = $dllImports | Where-Object {
+        $_ -match '^(?i)(libwinpthread|libstdc\+\+|libgcc|libssp|libiconv|libintl|msys-)'
+    }
+    if ($forbidden) {
+        throw "Portable check failed: LivePin.exe dynamically links non-system DLL(s): $($forbidden -join ', ')"
+    }
+    Write-Host "  [OK] Portable DLL import check passed ($($dllImports.Count) Windows system DLLs only)"
+}
+
 $suffix = if ($IncludeOcrModels) { "win64-full-ocr" } else { "win64-portable" }
 $pkgName = "LivePin-v$Version-$suffix"
 $distRoot = Join-Path $RepoRoot "dist"
