@@ -35,6 +35,7 @@ enum class TrayCommand : uint32_t {
     kToggleLanguage = 2015,
     kReloadConfig = 2010,
     kOpenConfigFolder = 2011,
+    kExportDiagnosticReport = 2016,
     kExitApp = 2099
 };
 

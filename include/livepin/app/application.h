@@ -78,6 +78,7 @@ private:
     bool ApplyAndSaveConfiguration(const AppConfig& next_config);
     void ReloadConfiguration();
     void OpenConfigurationFolder() const noexcept;
+    void ExportDiagnosticReport() noexcept;
 
     HINSTANCE hinstance_ = nullptr;
     AppLaunchOptions options_;

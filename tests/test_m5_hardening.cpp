@@ -67,6 +67,44 @@ void TestMiniDumpGeneration() {
 
     livepin::UninstallCrashDumpHandler();
     ::DeleteFileW(wfile.c_str());
+
+    // Verify human-readable diagnostic report generation & content
+    const std::wstring wreport = wdir + L"\\selftest_report.txt";
+    const std::string report_u8 = livepin::WideToUtf8Lossy(wreport);
+    const livepin::Status rpt_st = livepin::WriteDiagnosticReportToFile(
+        report_u8, "TEST_EVENT", "Diagnostic report self-test", {}, nullptr);
+    LP_EXPECT_TRUE(rpt_st.ok());
+    HANDLE rf = ::CreateFileW(
+        wreport.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    LP_EXPECT_TRUE(rf != INVALID_HANDLE_VALUE);
+    if (rf != INVALID_HANDLE_VALUE) {
+        std::string content(8192, '\0');
+        DWORD got = 0;
+        LP_EXPECT_TRUE(::ReadFile(rf, content.data(), static_cast<DWORD>(content.size()), &got, nullptr) != FALSE && got > 100);
+        content.resize(got);
+        ::CloseHandle(rf);
+        LP_EXPECT_TRUE(content.find("LivePin Diagnostic Report") != std::string::npos);
+        LP_EXPECT_TRUE(content.find("TEST_EVENT") != std::string::npos);
+        LP_EXPECT_TRUE(content.find("Display Monitors") != std::string::npos);
+        LP_EXPECT_TRUE(content.find("Hz") != std::string::npos);
+    }
+    ::DeleteFileW(wreport.c_str());
+
+    // Verify UI hang watchdog starts and stops cleanly with zero delay
+    WNDCLASSEXW wwc{};
+    wwc.cbSize = sizeof(wwc);
+    wwc.lpfnWndProc = ::DefWindowProcW;
+    wwc.hInstance = ::GetModuleHandleW(nullptr);
+    wwc.lpszClassName = L"LivePin.WatchdogTestWnd.v1";
+    ::RegisterClassExW(&wwc);
+    livepin::UniqueHwnd wd_hwnd(::CreateWindowExW(
+        WS_EX_TOOLWINDOW, wwc.lpszClassName, L"WD", WS_POPUP,
+        0, 0, 10, 10, nullptr, nullptr, wwc.hInstance, nullptr));
+    LP_EXPECT_TRUE(wd_hwnd.IsValid());
+    livepin::StartUiHangWatchdog(wd_hwnd.Get(), 500, 1000);
+    ::Sleep(30);
+    livepin::StopUiHangWatchdog();
+
     ::RemoveDirectoryW(wdir.c_str());
 }
 

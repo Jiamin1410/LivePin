@@ -199,7 +199,7 @@ Status Application::Initialize(HINSTANCE hinstance, const AppLaunchOptions& opti
         return cfg_st;
     }
 
-    InstallCrashDumpHandler(app_data_dir_ + "\\crashes");
+    InstallCrashDumpHandler(app_data_dir_ + "\\crashes", log_path_);
     config_.start_with_windows = IsWindowsAutostartEnabled();
     recent_captures_.SetEnabled(config_.recent_captures_enabled);
 
@@ -356,6 +356,9 @@ Status Application::Initialize(HINSTANCE hinstance, const AppLaunchOptions& opti
         LIVEPIN_LOG_INFO("App", "Smoke-test auto-exit armed for %u ms", options_.smoke_test_exit_ms);
     }
 
+    // Start low-overhead UI hang watchdog (probes host_hwnd_ every 3s, dumps on >= 5s freeze).
+    StartUiHangWatchdog(host_hwnd_.Get(), 3000, 5000);
+
     initialized_ = true;
     return Status::Ok();
 }
@@ -391,6 +394,7 @@ void Application::Shutdown() noexcept {
     }
     LIVEPIN_LOG_INFO("App", "Shutting down LivePin cleanly");
 
+    StopUiHangWatchdog();
     recent_window_.Close();
     recent_captures_.Clear();
     settings_window_.Close();
@@ -720,6 +724,9 @@ void Application::OnTrayCommand(TrayCommand cmd) {
         case TrayCommand::kOpenConfigFolder:
             OpenConfigurationFolder();
             break;
+        case TrayCommand::kExportDiagnosticReport:
+            ExportDiagnosticReport();
+            break;
         case TrayCommand::kExitApp:
             if (host_hwnd_.IsValid()) {
                 ::PostMessageW(host_hwnd_.Get(), WM_CLOSE, 0, 0);
@@ -1017,6 +1024,27 @@ void Application::OpenConfigurationFolder() const noexcept {
     if (reinterpret_cast<INT_PTR>(res) <= 32) {
         LIVEPIN_LOG_WARN("App", "ShellExecuteW failed to open folder %s", app_data_dir_.c_str());
     }
+}
+
+void Application::ExportDiagnosticReport() noexcept {
+    const auto res = ExportDiagnosticReportBundle(app_data_dir_ + "\\crashes", log_path_);
+    if (!res.ok()) {
+        LIVEPIN_LOG_WARN("App", "ExportDiagnosticReport failed: %s", res.status().message.c_str());
+        tray_controller_.ShowBalloonNotification(
+            Tr(L"\u5BFC\u51FA\u9519\u8BEF\u62A5\u544A\u5931\u8D25", L"Diagnostic Report Failed"),
+            Utf8ToWideLossy(res.status().message));
+        return;
+    }
+
+    const std::wstring report_wpath = Utf8ToWideLossy(res.value());
+    LIVEPIN_LOG_INFO("App", "Exported user diagnostic report: %s", res.value().c_str());
+    const std::wstring explorer_arg = L"/select,\"" + report_wpath + L"\"";
+    (void)::ShellExecuteW(nullptr, L"open", L"explorer.exe", explorer_arg.c_str(), nullptr, SW_SHOWNORMAL);
+
+    tray_controller_.ShowBalloonNotification(
+        Tr(L"\u9519\u8BEF\u62A5\u544A\u5DF2\u751F\u6210", L"Diagnostic Report Exported"),
+        Tr(L"\u5DF2\u5728\u8D44\u6E90\u7BA1\u7406\u5668\u4E2D\u5B9A\u4F4D\u62A5\u544A\u6587\u4EF6\uFF0C\u53EF\u76F4\u63A5\u9644\u5728 GitHub Issue \u53CD\u9988\u7ED9\u4F5C\u8005",
+           L"Opened report in Explorer. Attach it to a GitHub Issue to help diagnose problems."));
 }
 
 }  // namespace livepin

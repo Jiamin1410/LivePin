@@ -324,6 +324,7 @@ void TrayController::ShowContextMenu() noexcept {
     ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kToggleLanguage), Tr(L"\u8BED\u8A00 / Language: English", L"Language / \u8BED\u8A00: \u7B80\u4F53\u4E2D\u6587"));
     ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kReloadConfig), Tr(L"重新加载配置文件", L"Reload Config"));
     ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kOpenConfigFolder), Tr(L"打开配置与日志目录", L"Open Config & Logs Folder"));
+    ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kExportDiagnosticReport), Tr(L"\u5BFC\u51FA\u9519\u8BEF\u62A5\u544A...", L"Export Diagnostic Report..."));
     ::AppendMenuW(menu.Get(), MF_SEPARATOR, 0, nullptr);
     ::AppendMenuW(menu.Get(), MF_STRING, static_cast<UINT_PTR>(TrayCommand::kExitApp), Tr(L"退出 LivePin", L"Exit LivePin"));
 
