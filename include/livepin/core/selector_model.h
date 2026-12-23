@@ -121,6 +121,14 @@ int HitTestTopmostSnapWindow(
     const SnapWindowCandidate* candidates,
     size_t count) noexcept;
 
+// Returns index of the candidate whose top-level root window covers the largest
+// unoccluded visible area within `selection_rect` (falling back to center hit-test
+// on ties), or -1 if no candidate intersects `selection_rect`.
+int FindBestWindowForSelectionRect(
+    const PhysicalRect& selection_rect,
+    const SnapWindowCandidate* candidates,
+    size_t count) noexcept;
+
 // Computes the 8 anchor handle squares around `selection_rect` (in physical pixels).
 std::array<PhysicalRect, 8> ComputeResizeHandleRects(
     const PhysicalRect& selection_rect,

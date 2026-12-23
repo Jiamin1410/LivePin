@@ -199,6 +199,93 @@ void TestDownsampleBgraSubRect() {
     LP_EXPECT_TRUE(sample.empty());
 }
 
+void TestNonOverlappingFallbackPlacement() {
+    const livepin::PhysicalRect work{0, 0, 1920, 1040};
+
+    // 1. Mid-screen source -> places cleanly to the right with 16px gap, zero overlap
+    const livepin::PhysicalRect src_mid{200, 200, 400, 300};
+    const livepin::PhysicalRect cur_mid{214, 214, 404, 304};
+    const auto placed_right = livepin::ComputeNonOverlappingPipBounds(src_mid, cur_mid, work, 16);
+    LP_EXPECT_TRUE(livepin::IntersectRects(placed_right, src_mid).IsEmpty());
+    LP_EXPECT_EQ(placed_right, (livepin::PhysicalRect{616, 200, 404, 304}));
+
+    // 2. Source near right edge -> flips cleanly to the left
+    const livepin::PhysicalRect src_right{1450, 200, 400, 300};
+    const livepin::PhysicalRect cur_right{1464, 214, 404, 304};
+    const auto placed_left = livepin::ComputeNonOverlappingPipBounds(src_right, cur_right, work, 16);
+    LP_EXPECT_TRUE(livepin::IntersectRects(placed_left, src_right).IsEmpty());
+    LP_EXPECT_EQ(placed_left, (livepin::PhysicalRect{1030, 200, 404, 304}));
+
+    // 3. Wide source blocking left/right -> flips below
+    const livepin::PhysicalRect src_wide{100, 100, 1700, 300};
+    const livepin::PhysicalRect cur_wide{114, 114, 1704, 304};
+    const auto placed_below = livepin::ComputeNonOverlappingPipBounds(src_wide, cur_wide, work, 16);
+    LP_EXPECT_TRUE(livepin::IntersectRects(placed_below, src_wide).IsEmpty());
+    LP_EXPECT_EQ(placed_below.y, 416);
+
+    // 4. Huge source leaving no non-overlapping room -> returns current bounds unchanged
+    const livepin::PhysicalRect src_huge{100, 100, 1600, 800};
+    const livepin::PhysicalRect cur_huge{114, 114, 1604, 804};
+    const auto unchanged = livepin::ComputeNonOverlappingPipBounds(src_huge, cur_huge, work, 16);
+    LP_EXPECT_EQ(unchanged, cur_huge);
+}
+
+void TestDetectSelfBorderInCapturedFrame() {
+    const int32_t W = 200;
+    const int32_t H = 160;
+    const livepin::PhysicalRect src_rc{100, 100, W, H};
+    const livepin::PhysicalRect pip_rc{114, 114, W + 4, H + 4};  // +14px offset like initial spawn
+    constexpr uint32_t kOuterRgb = 0x0F172Au;
+    constexpr uint32_t kInnerRgb = 0x3B82F6u;
+
+    auto set_px = [W](std::vector<uint8_t>& buf, int32_t x, int32_t y, uint8_t r, uint8_t g, uint8_t b) {
+        uint8_t* p = &buf[(static_cast<size_t>(y) * static_cast<size_t>(W) + static_cast<size_t>(x)) * 4u];
+        p[0] = b;
+        p[1] = g;
+        p[2] = r;
+        p[3] = 255u;
+    };
+
+    std::vector<uint8_t> clean(static_cast<size_t>(W) * static_cast<size_t>(H) * 4u, 235u);
+    for (size_t i = 3; i < clean.size(); i += 4u) clean[i] = 255u;
+
+    // 1. Clean capture (WDA_EXCLUDEFROMCAPTURE worked) -> false
+    LP_EXPECT_FALSE(livepin::DetectSelfBorderInCapturedFrame(
+        clean.data(), W, H, src_rc, pip_rc, kOuterRgb, kInnerRgb, clean.data(), 255));
+
+    // 2. Self-captured opaque PiP top & left 2px border at (+14, +14) -> true
+    std::vector<uint8_t> leaked = clean;
+    for (int32_t x = 14; x < W; ++x) {
+        set_px(leaked, x, 14, 15, 23, 42);
+        set_px(leaked, x, 15, 59, 130, 246);
+    }
+    LP_EXPECT_TRUE(livepin::DetectSelfBorderInCapturedFrame(
+        leaked.data(), W, H, src_rc, pip_rc, kOuterRgb, kInnerRgb, clean.data(), 255));
+
+    // 3. Same border ALREADY present in pre-show baseline -> false (no false positive!)
+    LP_EXPECT_FALSE(livepin::DetectSelfBorderInCapturedFrame(
+        leaked.data(), W, H, src_rc, pip_rc, kOuterRgb, kInnerRgb, leaked.data(), 255));
+
+    // 4. Translucent (70% opacity -> alpha=179) self-captured border -> true
+    const uint8_t alpha = livepin::OpacityPercentToAlphaByte(70);
+    std::vector<uint8_t> translucent = clean;
+    auto blend = [alpha](uint8_t fg, uint8_t bg) -> uint8_t {
+        return static_cast<uint8_t>((static_cast<int32_t>(fg) * alpha +
+                                     static_cast<int32_t>(bg) * (255 - alpha) + 127) / 255);
+    };
+    for (int32_t x = 14; x < W; ++x) {
+        set_px(translucent, x, 14, blend(15, 235), blend(23, 235), blend(42, 235));
+        set_px(translucent, x, 15, blend(59, 235), blend(130, 235), blend(246, 235));
+    }
+    LP_EXPECT_TRUE(livepin::DetectSelfBorderInCapturedFrame(
+        translucent.data(), W, H, src_rc, pip_rc, kOuterRgb, kInnerRgb, clean.data(), alpha));
+
+    // 5. Non-overlapping PiP window -> false
+    const livepin::PhysicalRect non_overlap{400, 100, W + 4, H + 4};
+    LP_EXPECT_FALSE(livepin::DetectSelfBorderInCapturedFrame(
+        leaked.data(), W, H, src_rc, non_overlap, kOuterRgb, kInnerRgb, clean.data(), 255));
+}
+
 }  // namespace
 
 int main() {
@@ -207,5 +294,7 @@ int main() {
     TestOpacitySteppingAndInitialPlacement();
     TestRegionWatchPixelDiffAndDetector();
     TestDownsampleBgraSubRect();
+    TestNonOverlappingFallbackPlacement();
+    TestDetectSelfBorderInCapturedFrame();
     return livepin_test::FinalizeSuite("test_pip_math");
 }

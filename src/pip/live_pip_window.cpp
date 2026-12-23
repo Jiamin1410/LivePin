@@ -77,10 +77,6 @@ bool LivePipWindow::WantNoRedirectionSurface() const noexcept {
            source_state_ == PipSourceState::kActive;
 }
 
-bool LivePipWindow::UseLayeredAtomicSurface() const noexcept {
-    return mode_ == PipProjectionMode::kFixedScreenCapture;
-}
-
 COLORREF LivePipWindow::CurrentBorderColor() const noexcept {
     if (pulse_steps_remaining_ > 0 && pulse_highlight_on_) {
         return RGB(245, 158, 11);  // High-contrast Amber alert flash
@@ -102,14 +98,17 @@ void LivePipWindow::UpdateNativeBorderColor() noexcept {
     if (using_no_redirection_) {
         const COLORREF border_rgb = CurrentBorderColor();
         ::DwmSetWindowAttribute(hwnd_.Get(), DWMWA_BORDER_COLOR, &border_rgb, sizeof(border_rgb));
-    } else if (UseLayeredAtomicSurface()) {
-        PresentFallbackAtomic(QueryWindowScreenRect(hwnd_.Get()));
+    } else if (using_layered_atomic_) {
+        PresentFallbackAtomic(QueryWindowScreenRect(hwnd_.Get()), false);
     } else {
         ::InvalidateRect(hwnd_.Get(), nullptr, FALSE);
     }
 }
 
-Status LivePipWindow::CreateHostWindow(const PhysicalRect& bounds, bool use_no_redirection) noexcept {
+Status LivePipWindow::CreateHostWindow(
+    const PhysicalRect& bounds,
+    bool use_no_redirection,
+    bool use_layered_atomic) noexcept {
     if (hwnd_.IsValid()) {
         if (timer_armed_) {
             ::KillTimer(hwnd_.Get(), kFallbackCaptureTimerId);
@@ -133,6 +132,8 @@ Status LivePipWindow::CreateHostWindow(const PhysicalRect& bounds, bool use_no_r
     if (use_no_redirection) {
         ex_style |= WS_EX_NOREDIRECTIONBITMAP;
         style |= WS_BORDER;
+    } else if (use_layered_atomic) {
+        ex_style |= WS_EX_LAYERED;
     }
 
     HWND new_hwnd = ::CreateWindowExW(
@@ -158,9 +159,11 @@ Status LivePipWindow::CreateHostWindow(const PhysicalRect& bounds, bool use_no_r
 
     hwnd_.Reset(new_hwnd);
     using_no_redirection_ = use_no_redirection;
+    using_layered_atomic_ = (!use_no_redirection && use_layered_atomic);
     paint_back_bmp_.Reset();
     paint_back_dc_.Reset();
     paint_back_size_ = PhysicalSize{};
+    pending_fallback_blit_ = PendingFallbackResizeBlit{};
 
     RECT wr{}, cr{};
     ::GetWindowRect(new_hwnd, &wr);
@@ -223,6 +226,13 @@ Status LivePipWindow::Create(
     fixed_screen_source_rect_ = options.selection.selection_rect;
     scale_ = 1.0f;
     hidden_by_boss_key_ = false;
+    using_layered_atomic_ = false;
+    fallback_ulw_downgraded_ = false;
+    capture_exclusion_active_ = false;
+    self_capture_detected_ = false;
+    user_repositioned_ = false;
+    self_capture_probe_ticks_remaining_ = 0;
+    pre_show_baseline_pixels_.clear();
     watch_detector_.Configure(PipWatchMode::kOff);
     watch_prev_pixels_.clear();
     watch_prev_size_ = PhysicalSize{};
@@ -317,11 +327,19 @@ void LivePipWindow::Destroy() noexcept {
     fallback_pixels_ = nullptr;
     fallback_bmp_size_ = PhysicalSize{};
     prev_fallback_pixels_.clear();
+    std::vector<uint8_t>().swap(pre_show_baseline_pixels_);
     paint_back_bmp_.Reset();
     paint_back_dc_.Reset();
     paint_back_size_ = PhysicalSize{};
     hwnd_.Reset();
     using_no_redirection_ = false;
+    using_layered_atomic_ = false;
+    fallback_ulw_downgraded_ = false;
+    capture_exclusion_active_ = false;
+    self_capture_detected_ = false;
+    user_repositioned_ = false;
+    self_capture_probe_ticks_remaining_ = 0;
+    pending_fallback_blit_ = PendingFallbackResizeBlit{};
     nc_delta_w_ = 0;
     nc_delta_h_ = 0;
     dragging_ = false;
@@ -455,7 +473,7 @@ void LivePipWindow::ApplyWindowAlpha() noexcept {
         return;
     }
     const uint8_t alpha = OpacityPercentToAlphaByte(opacity_percent_);
-    if (UseLayeredAtomicSurface()) {
+    if (using_layered_atomic_) {
         BLENDFUNCTION bf{AC_SRC_OVER, 0, alpha, 0};
         ::UpdateLayeredWindow(hwnd_.Get(), nullptr, nullptr, nullptr, nullptr, nullptr, 0, &bf, ULW_ALPHA);
         return;
@@ -469,6 +487,7 @@ void LivePipWindow::ApplyWindowAlpha() noexcept {
     LONG_PTR ex = ::GetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE);
     const bool need_layered = (opacity_percent_ < 100);
     const bool has_layered = (ex & WS_EX_LAYERED) != 0;
+    const bool style_changed = (need_layered != has_layered);
     if (need_layered) {
         if (!has_layered) {
             ::SetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE, ex | WS_EX_LAYERED);
@@ -476,6 +495,11 @@ void LivePipWindow::ApplyWindowAlpha() noexcept {
         ::SetLayeredWindowAttributes(hwnd_.Get(), 0, alpha, LWA_ALPHA);
     } else if (has_layered) {
         ::SetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE, ex & ~static_cast<LONG_PTR>(WS_EX_LAYERED));
+    }
+
+    // Re-assert display affinity after toggling WS_EX_LAYERED so DWM never drops capture exclusion.
+    if (style_changed && mode_ == PipProjectionMode::kFixedScreenCapture) {
+        (void)ApplyCaptureExclusion(false);
     }
 }
 
@@ -630,14 +654,23 @@ void LivePipWindow::SetHiddenByBossKey(bool hidden) noexcept {
         StartOrStopFallbackTimer();
         StartOrStopWatchTimer();
     } else {
-        ::ShowWindow(hwnd_.Get(), SW_SHOWNOACTIVATE);
-        StartOrStopFallbackTimer();
-        StartOrStopWatchTimer();
         if (mode_ == PipProjectionMode::kFixedScreenCapture) {
+            (void)ApplyCaptureExclusion(false);
+        }
+        ::ShowWindow(hwnd_.Get(), SW_SHOWNOACTIVATE);
+        if (mode_ == PipProjectionMode::kFixedScreenCapture) {
+            if (ApplyCaptureExclusion(true)) {
+                pre_show_baseline_pixels_ = prev_fallback_pixels_;
+                self_capture_probe_ticks_remaining_ = 3;
+            } else if (using_layered_atomic_) {
+                (void)DowngradeFallbackFromUlw(QueryWindowScreenRect(hwnd_.Get()));
+            }
             if (CaptureFallbackFrame()) {
-                PresentFallbackAtomic(QueryWindowScreenRect(hwnd_.Get()));
+                RepaintFallbackSurface();
             }
         }
+        StartOrStopFallbackTimer();
+        StartOrStopWatchTimer();
     }
 }
 

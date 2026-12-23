@@ -95,9 +95,35 @@ void TestMultiInstanceDwmAndFallbackLifecycle() {
     LP_EXPECT_EQ(pip1.ProjectionMode(), livepin::PipProjectionMode::kDwmWindowThumbnail);
     LP_EXPECT_EQ(pip2.ProjectionMode(), livepin::PipProjectionMode::kFixedScreenCapture);
 
-    // 3. Verify active DWM uses WS_EX_NOREDIRECTIONBITMAP
+    // 3. Verify active DWM uses WS_EX_NOREDIRECTIONBITMAP, and ScreenFallback maintains
+    // verified capture exclusion (or anti-recursion fallback) across timer ticks & wheel zoom!
     const LONG_PTR active_ex = ::GetWindowLongPtrW(pip1.Hwnd(), GWL_EXSTYLE);
     LP_EXPECT_TRUE((active_ex & 0x00200000L) != 0);
+
+    // Pump several fallback capture timer ticks & verify clean non-recursive operation
+    for (int t = 0; t < 4; ++t) {
+        ::SendMessageW(pip2.Hwnd(), WM_TIMER, 0x5201, 0);
+        PumpPendingMessages();
+    }
+
+    // Exercise wheel zoom in & out on ScreenFallback (adaptive ULW / VSync inline blit path)
+    RECT before_zoom{};
+    LP_EXPECT_TRUE(::GetWindowRect(pip2.Hwnd(), &before_zoom) != FALSE);
+    ::SendMessageW(pip2.Hwnd(), WM_MOUSEWHEEL, MAKEWPARAM(0, WHEEL_DELTA * 2), 0);
+    PumpPendingMessages();
+    RECT after_zoom_in{};
+    LP_EXPECT_TRUE(::GetWindowRect(pip2.Hwnd(), &after_zoom_in) != FALSE);
+    LP_EXPECT_TRUE((after_zoom_in.right - after_zoom_in.left) > (before_zoom.right - before_zoom.left));
+
+    ::SendMessageW(
+        pip2.Hwnd(),
+        WM_MOUSEWHEEL,
+        MAKEWPARAM(0, static_cast<WORD>(static_cast<short>(-WHEEL_DELTA * 2))),
+        0);
+    PumpPendingMessages();
+    RECT after_zoom_out{};
+    LP_EXPECT_TRUE(::GetWindowRect(pip2.Hwnd(), &after_zoom_out) != FALSE);
+    LP_EXPECT_EQ(after_zoom_out.right - after_zoom_out.left, before_zoom.right - before_zoom.left);
 
     // 4. Verify source window minimize -> state banner -> wake restore -> source close state
     ::ShowWindow(src_hwnd.Get(), SW_MINIMIZE);

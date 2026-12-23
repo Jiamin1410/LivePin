@@ -186,6 +186,32 @@ void TestSelectorStateMachineFlows() {
     LP_EXPECT_EQ(sm.Outcome().action, livepin::SelectorAction::kConfirmSaveImage);
 }
 
+void TestSelectionRectBestWindowOverlapMatching() {
+    // Foreground window 100 sits at top-right corner of background window 200.
+    // A dragged selection (100,100 400x400) has center (300,300) barely clipped by 100,
+    // while ~70% of the visible selection belongs to 200.
+    std::vector<livepin::SnapWindowCandidate> cands = {
+        {100, 100, {280, 280, 400, 400}, {280, 280, 400, 400}},
+        {200, 200, {50, 50, 500, 500}, {50, 50, 500, 500}},
+    };
+
+    const livepin::PhysicalRect sel{100, 100, 400, 400};
+    LP_EXPECT_EQ(livepin::FindBestWindowForSelectionRect(sel, cands.data(), cands.size()), 1);
+
+    // Selection completely inside foreground window 100 -> must pick window 100 (index 0)
+    const livepin::PhysicalRect sel_fg{300, 300, 150, 150};
+    LP_EXPECT_EQ(livepin::FindBestWindowForSelectionRect(sel_fg, cands.data(), cands.size()), 0);
+
+    // Verify SelectorStateMachine binds window 200 on drag release
+    livepin::SelectorStateMachine sm;
+    sm.BeginSession(livepin::SelectorEntryIntent::kDirectLivePip, {0, 0, 1920, 1080}, cands, {100, 100});
+    sm.OnLeftButtonDown({100, 100}, 1.0f);
+    sm.OnMouseMove({500, 500});
+    sm.OnLeftButtonUp({500, 500}, false);
+    LP_EXPECT_EQ(sm.Phase(), livepin::SelectorPhase::kCompleted);
+    LP_EXPECT_EQ(sm.Outcome().target_window_id, 200ULL);
+}
+
 }  // namespace
 
 int main() {
@@ -194,5 +220,6 @@ int main() {
     TestEightResizeHandlesAndInvertedDrag();
     TestToolbarAndMagnifierObstacleAvoidance();
     TestSelectorStateMachineFlows();
+    TestSelectionRectBestWindowOverlapMatching();
     return livepin_test::FinalizeSuite("test_selector_model");
 }

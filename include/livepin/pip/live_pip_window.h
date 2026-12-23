@@ -81,6 +81,7 @@ public:
     PipSourceState SourceState() const noexcept { return source_state_; }
     PipWatchMode WatchMode() const noexcept { return watch_detector_.Mode(); }
     bool IsHiddenByBossKey() const noexcept { return hidden_by_boss_key_; }
+    bool IsCaptureExclusionActive() const noexcept { return capture_exclusion_active_; }
     float CurrentScale() const noexcept { return scale_; }
     int32_t OpacityPercent() const noexcept { return opacity_percent_; }
 
@@ -106,15 +107,23 @@ private:
 
     bool InitializeDwmProjection() noexcept;
     bool WantNoRedirectionSurface() const noexcept;
-    bool UseLayeredAtomicSurface() const noexcept;
+    bool ApplyCaptureExclusion(bool log_on_failure) noexcept;
+    void MoveOutsideSourceRectIfPossible() noexcept;
     COLORREF CurrentBorderColor() const noexcept;
     void UpdateNativeBorderColor() noexcept;
-    Status CreateHostWindow(const PhysicalRect& bounds, bool use_no_redirection) noexcept;
+    Status CreateHostWindow(
+        const PhysicalRect& bounds,
+        bool use_no_redirection,
+        bool use_layered_atomic = false) noexcept;
     void ActivateFallbackSurface(const PhysicalRect& bounds) noexcept;
+    bool DowngradeFallbackFromUlw(const PhysicalRect& bounds) noexcept;
+    void RepaintFallbackSurface() noexcept;
     bool EnsureSurfaceMatchesState() noexcept;
     void SyncDwmThumbnailProperties() noexcept;
     void SyncDwmThumbnailToClientSize(int32_t cw, int32_t ch) noexcept;
     void ResizeDwmWindowSmooth(const PhysicalRect& current_bounds, const PhysicalRect& target_bounds) noexcept;
+    void ResizeFallbackWindowSmooth(const PhysicalRect& current_bounds, const PhysicalRect& target_bounds) noexcept;
+    void PresentFallbackAtomic(const PhysicalRect& target_bounds, bool wait_for_vsync = false) noexcept;
     void StartOrStopFallbackTimer() noexcept;
     void StartOrStopWatchTimer() noexcept;
     void EnsureWatchWorkerStarted() noexcept;
@@ -130,7 +139,6 @@ private:
     void PaintWindow(HDC hdc) noexcept;
     void PaintContentToDc(HDC target_dc, int cw, int ch) noexcept;
     void PaintBorderStripsOnly(HDC hdc, int cw, int ch) const noexcept;
-    void PresentFallbackAtomic(const PhysicalRect& target_bounds) noexcept;
     void ShowContextMenu(POINT screen_pt) noexcept;
     void ApplyWindowAlpha() noexcept;
     PhysicalRect CurrentMonitorWorkArea() const noexcept;
@@ -158,9 +166,20 @@ private:
         uint8_t opacity = 255;
         bool visible = true;
     };
+    struct PendingFallbackResizeBlit {
+        bool active = false;
+        int32_t width = 0;
+        int32_t height = 0;
+    };
 
     bool hidden_by_boss_key_ = false;
     bool using_no_redirection_ = false;
+    bool using_layered_atomic_ = false;
+    bool fallback_ulw_downgraded_ = false;
+    bool capture_exclusion_active_ = false;
+    bool self_capture_detected_ = false;
+    bool user_repositioned_ = false;
+    int self_capture_probe_ticks_remaining_ = 0;
     int32_t nc_delta_w_ = 0;
     int32_t nc_delta_h_ = 0;
     bool timer_armed_ = false;
@@ -170,6 +189,7 @@ private:
     int pulse_steps_remaining_ = 0;
     bool pulse_highlight_on_ = false;
     PendingDwmResizeSync pending_dwm_sync_;
+    PendingFallbackResizeBlit pending_fallback_blit_;
 
     struct WatchWorkerState {
         std::atomic<bool> stop_requested{false};
@@ -209,6 +229,7 @@ private:
     uint8_t* fallback_pixels_ = nullptr;
     PhysicalSize fallback_bmp_size_;
     std::vector<uint8_t> prev_fallback_pixels_;
+    std::vector<uint8_t> pre_show_baseline_pixels_;
 
     // Offscreen double-buffer for flicker-free atomic WM_PAINT presentation
     UniqueMemoryDc paint_back_dc_;

@@ -160,6 +160,223 @@ PhysicalRect ComputeInitialPipWindowBounds(
     return candidate;
 }
 
+PhysicalRect ComputeNonOverlappingPipBounds(
+    const PhysicalRect& source_screen_rect,
+    const PhysicalRect& current_pip_bounds,
+    const PhysicalRect& monitor_work_area,
+    int32_t gap_px) noexcept {
+    if (source_screen_rect.IsEmpty() ||
+        current_pip_bounds.IsEmpty() ||
+        monitor_work_area.IsEmpty()) {
+        return current_pip_bounds;
+    }
+
+    const int32_t w = current_pip_bounds.width;
+    const int32_t h = current_pip_bounds.height;
+    const int32_t max_x = std::max(monitor_work_area.Left(), monitor_work_area.Right() - w);
+    const int32_t max_y = std::max(monitor_work_area.Top(), monitor_work_area.Bottom() - h);
+    const int32_t clamped_x = std::clamp(source_screen_rect.x, monitor_work_area.Left(), max_x);
+    const int32_t clamped_y = std::clamp(source_screen_rect.y, monitor_work_area.Top(), max_y);
+
+    const int32_t gaps[2] = {std::max<int32_t>(0, gap_px), 0};
+    for (int gi = 0; gi < 2; ++gi) {
+        if (gi == 1 && gaps[0] == 0) {
+            break;
+        }
+        const int32_t g = gaps[gi];
+        const PhysicalRect candidates[4] = {
+            PhysicalRect{source_screen_rect.Right() + g, clamped_y, w, h},     // Right
+            PhysicalRect{source_screen_rect.Left() - g - w, clamped_y, w, h},  // Left
+            PhysicalRect{clamped_x, source_screen_rect.Bottom() + g, w, h},    // Bottom
+            PhysicalRect{clamped_x, source_screen_rect.Top() - g - h, w, h},   // Top
+        };
+        for (const auto& cand : candidates) {
+            const bool fits =
+                cand.Left() >= monitor_work_area.Left() &&
+                cand.Top() >= monitor_work_area.Top() &&
+                cand.Right() <= monitor_work_area.Right() &&
+                cand.Bottom() <= monitor_work_area.Bottom();
+            if (fits && IntersectRects(cand, source_screen_rect).IsEmpty()) {
+                return cand;
+            }
+        }
+    }
+    return current_pip_bounds;
+}
+
+namespace {
+
+inline const uint8_t* BgraPixelAt(const uint8_t* buf, int32_t frame_w, int32_t x, int32_t y) noexcept {
+    return buf + (static_cast<size_t>(y) * static_cast<size_t>(frame_w) + static_cast<size_t>(x)) * 4u;
+}
+
+inline bool BgraPixelMatchesBorder(
+    const uint8_t* px,
+    uint32_t rgb,
+    const uint8_t* base_px,
+    uint8_t alpha) noexcept {
+    const int32_t tr = static_cast<int32_t>((rgb >> 16) & 0xFFu);
+    const int32_t tg = static_cast<int32_t>((rgb >> 8) & 0xFFu);
+    const int32_t tb = static_cast<int32_t>(rgb & 0xFFu);
+    int32_t er = tr;
+    int32_t eg = tg;
+    int32_t eb = tb;
+    int32_t tol = 4;
+    if (alpha < 255u && base_px != nullptr) {
+        const int32_t a = static_cast<int32_t>(alpha);
+        const int32_t inv_a = 255 - a;
+        er = (tr * a + static_cast<int32_t>(base_px[2]) * inv_a + 127) / 255;
+        eg = (tg * a + static_cast<int32_t>(base_px[1]) * inv_a + 127) / 255;
+        eb = (tb * a + static_cast<int32_t>(base_px[0]) * inv_a + 127) / 255;
+        tol = 6;
+    }
+    return std::abs(static_cast<int32_t>(px[2]) - er) <= tol &&
+           std::abs(static_cast<int32_t>(px[1]) - eg) <= tol &&
+           std::abs(static_cast<int32_t>(px[0]) - eb) <= tol;
+}
+
+inline bool BaselineAlreadyHasBorderPair(
+    const uint8_t* baseline_bgra,
+    int32_t frame_w,
+    int32_t ox,
+    int32_t oy,
+    int32_t ix,
+    int32_t iy,
+    uint32_t outer_rgb,
+    uint32_t inner_rgb) noexcept {
+    if (baseline_bgra == nullptr) {
+        return false;
+    }
+    const uint8_t* bo = BgraPixelAt(baseline_bgra, frame_w, ox, oy);
+    const uint8_t* bi = BgraPixelAt(baseline_bgra, frame_w, ix, iy);
+    return BgraPixelMatchesBorder(bo, outer_rgb, nullptr, 255u) &&
+           BgraPixelMatchesBorder(bi, inner_rgb, nullptr, 255u);
+}
+
+bool CheckHorizontalSelfBorderEdge(
+    const uint8_t* bgra_pixels,
+    const uint8_t* baseline_bgra,
+    int32_t frame_w,
+    int32_t frame_h,
+    const PhysicalRect& source_screen_rect,
+    const PhysicalRect& pip_window_rect,
+    int32_t ry_out,
+    int32_t ry_in,
+    uint32_t outer_rgb,
+    uint32_t inner_rgb,
+    uint8_t window_alpha) noexcept {
+    constexpr int32_t kMinEligibleSamples = 12;
+    if (ry_out < 0 || ry_out >= frame_h || ry_in < 0 || ry_in >= frame_h) {
+        return false;
+    }
+    const int32_t x0 = std::max<int32_t>(0, pip_window_rect.x - source_screen_rect.x + 2);
+    const int32_t x1 = std::min<int32_t>(frame_w, pip_window_rect.Right() - source_screen_rect.x - 2);
+    if (x1 - x0 < kMinEligibleSamples) {
+        return false;
+    }
+    int32_t eligible = 0;
+    int32_t matched = 0;
+    for (int32_t x = x0; x < x1; ++x) {
+        if (BaselineAlreadyHasBorderPair(baseline_bgra, frame_w, x, ry_out, x, ry_in, outer_rgb, inner_rgb)) {
+            continue;
+        }
+        ++eligible;
+        const uint8_t* po = BgraPixelAt(bgra_pixels, frame_w, x, ry_out);
+        const uint8_t* pi = BgraPixelAt(bgra_pixels, frame_w, x, ry_in);
+        const uint8_t* bo = (baseline_bgra != nullptr) ? BgraPixelAt(baseline_bgra, frame_w, x, ry_out) : nullptr;
+        const uint8_t* bi = (baseline_bgra != nullptr) ? BgraPixelAt(baseline_bgra, frame_w, x, ry_in) : nullptr;
+        if (BgraPixelMatchesBorder(po, outer_rgb, bo, window_alpha) &&
+            BgraPixelMatchesBorder(pi, inner_rgb, bi, window_alpha)) {
+            ++matched;
+        }
+    }
+    return eligible >= kMinEligibleSamples && matched * 100 >= eligible * 85;
+}
+
+bool CheckVerticalSelfBorderEdge(
+    const uint8_t* bgra_pixels,
+    const uint8_t* baseline_bgra,
+    int32_t frame_w,
+    int32_t frame_h,
+    const PhysicalRect& source_screen_rect,
+    const PhysicalRect& pip_window_rect,
+    int32_t rx_out,
+    int32_t rx_in,
+    uint32_t outer_rgb,
+    uint32_t inner_rgb,
+    uint8_t window_alpha) noexcept {
+    constexpr int32_t kMinEligibleSamples = 12;
+    if (rx_out < 0 || rx_out >= frame_w || rx_in < 0 || rx_in >= frame_w) {
+        return false;
+    }
+    const int32_t y0 = std::max<int32_t>(0, pip_window_rect.y - source_screen_rect.y + 2);
+    const int32_t y1 = std::min<int32_t>(frame_h, pip_window_rect.Bottom() - source_screen_rect.y - 2);
+    if (y1 - y0 < kMinEligibleSamples) {
+        return false;
+    }
+    int32_t eligible = 0;
+    int32_t matched = 0;
+    for (int32_t y = y0; y < y1; ++y) {
+        if (BaselineAlreadyHasBorderPair(baseline_bgra, frame_w, rx_out, y, rx_in, y, outer_rgb, inner_rgb)) {
+            continue;
+        }
+        ++eligible;
+        const uint8_t* po = BgraPixelAt(bgra_pixels, frame_w, rx_out, y);
+        const uint8_t* pi = BgraPixelAt(bgra_pixels, frame_w, rx_in, y);
+        const uint8_t* bo = (baseline_bgra != nullptr) ? BgraPixelAt(baseline_bgra, frame_w, rx_out, y) : nullptr;
+        const uint8_t* bi = (baseline_bgra != nullptr) ? BgraPixelAt(baseline_bgra, frame_w, rx_in, y) : nullptr;
+        if (BgraPixelMatchesBorder(po, outer_rgb, bo, window_alpha) &&
+            BgraPixelMatchesBorder(pi, inner_rgb, bi, window_alpha)) {
+            ++matched;
+        }
+    }
+    return eligible >= kMinEligibleSamples && matched * 100 >= eligible * 85;
+}
+
+}  // namespace
+
+bool DetectSelfBorderInCapturedFrame(
+    const uint8_t* bgra_pixels,
+    int32_t frame_w,
+    int32_t frame_h,
+    const PhysicalRect& source_screen_rect,
+    const PhysicalRect& pip_window_rect,
+    uint32_t outer_rgb,
+    uint32_t inner_rgb,
+    const uint8_t* baseline_bgra,
+    uint8_t window_alpha) noexcept {
+    if (bgra_pixels == nullptr ||
+        frame_w <= 0 || frame_h <= 0 ||
+        source_screen_rect.width != frame_w || source_screen_rect.height != frame_h ||
+        pip_window_rect.width < 16 || pip_window_rect.height < 16 ||
+        window_alpha == 0 ||
+        IntersectRects(source_screen_rect, pip_window_rect).IsEmpty()) {
+        return false;
+    }
+
+    const int32_t top_y = pip_window_rect.y - source_screen_rect.y;
+    const int32_t bot_y = pip_window_rect.Bottom() - 1 - source_screen_rect.y;
+    const int32_t left_x = pip_window_rect.x - source_screen_rect.x;
+    const int32_t right_x = pip_window_rect.Right() - 1 - source_screen_rect.x;
+
+    return CheckHorizontalSelfBorderEdge(
+               bgra_pixels, baseline_bgra, frame_w, frame_h,
+               source_screen_rect, pip_window_rect,
+               top_y, top_y + 1, outer_rgb, inner_rgb, window_alpha) ||
+           CheckHorizontalSelfBorderEdge(
+               bgra_pixels, baseline_bgra, frame_w, frame_h,
+               source_screen_rect, pip_window_rect,
+               bot_y, bot_y - 1, outer_rgb, inner_rgb, window_alpha) ||
+           CheckVerticalSelfBorderEdge(
+               bgra_pixels, baseline_bgra, frame_w, frame_h,
+               source_screen_rect, pip_window_rect,
+               left_x, left_x + 1, outer_rgb, inner_rgb, window_alpha) ||
+           CheckVerticalSelfBorderEdge(
+               bgra_pixels, baseline_bgra, frame_w, frame_h,
+               source_screen_rect, pip_window_rect,
+               right_x, right_x - 1, outer_rgb, inner_rgb, window_alpha);
+}
+
 double ComputeBgraRegionChangeRatio(
     const uint8_t* prev_bgra,
     const uint8_t* curr_bgra,

@@ -135,6 +135,23 @@ LRESULT LivePipWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
                 pending_dwm_sync_.active = false;
                 return 0;  // Skip redundant DefWindowProc WM_MOVE/WM_SIZE overhead during VSync zoom
             }
+            if (pending_fallback_blit_.active) {
+                const int32_t bw = pending_fallback_blit_.width;
+                const int32_t bh = pending_fallback_blit_.height;
+                pending_fallback_blit_.active = false;
+                if (paint_back_dc_.IsValid() && paint_back_bmp_.IsValid() && bw > 0 && bh > 0) {
+                    HDC hdc = ::GetDC(hwnd);
+                    if (hdc != nullptr) {
+                        HGDIOBJ old_bmp = ::SelectObject(paint_back_dc_.Get(), paint_back_bmp_.Get());
+                        ::BitBlt(hdc, 0, 0, bw, bh, paint_back_dc_.Get(), 0, 0, SRCCOPY);
+                        ::SelectObject(paint_back_dc_.Get(), old_bmp);
+                        ::GdiFlush();
+                        ::ReleaseDC(hwnd, hdc);
+                        ::ValidateRect(hwnd, nullptr);
+                    }
+                }
+                return 0;
+            }
             break;
 
         case WM_SIZE:
@@ -148,7 +165,7 @@ LRESULT LivePipWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
         case WM_TIMER:
             if (wparam == kFallbackCaptureTimerId && mode_ == PipProjectionMode::kFixedScreenCapture) {
                 if (CaptureFallbackFrame()) {
-                    PresentFallbackAtomic(QueryFullWindowRect(hwnd));
+                    RepaintFallbackSurface();
                 }
                 return 0;
             }
@@ -187,6 +204,9 @@ LRESULT LivePipWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
             if (dragging_) {
                 POINT pt{};
                 ::GetCursorPos(&pt);
+                if (pt.x != drag_start_cursor_.x || pt.y != drag_start_cursor_.y) {
+                    user_repositioned_ = true;
+                }
                 PhysicalRect next = drag_start_window_;
                 next.x += (pt.x - drag_start_cursor_.x);
                 next.y += (pt.y - drag_start_cursor_.y);
@@ -248,9 +268,8 @@ LRESULT LivePipWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
                 if (zoomed == cur) {
                     return 0;
                 }
-                if (UseLayeredAtomicSurface()) {
-                    ::DwmFlush();
-                    PresentFallbackAtomic(zoomed);
+                if (mode_ == PipProjectionMode::kFixedScreenCapture) {
+                    ResizeFallbackWindowSmooth(cur, zoomed);
                 } else {
                     ResizeDwmWindowSmooth(cur, zoomed);
                 }

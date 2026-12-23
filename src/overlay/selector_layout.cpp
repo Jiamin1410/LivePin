@@ -87,6 +87,84 @@ int HitTestTopmostSnapWindow(
     return best_idx;
 }
 
+int FindBestWindowForSelectionRect(
+    const PhysicalRect& selection_rect,
+    const SnapWindowCandidate* candidates,
+    size_t count) noexcept {
+    if (selection_rect.IsEmpty() || candidates == nullptr || count == 0) {
+        return -1;
+    }
+
+    struct UniqueRoot {
+        uint64_t root_id = 0;
+        int first_idx = -1;
+        PhysicalRect root_bounds;
+        int visible_hits = 0;
+    };
+
+    constexpr size_t kMaxRoots = 64;
+    UniqueRoot roots[kMaxRoots]{};
+    size_t root_count = 0;
+
+    for (size_t i = 0; i < count && root_count < kMaxRoots; ++i) {
+        const uint64_t rid = candidates[i].root_window_id;
+        if (rid == 0 || candidates[i].root_bounds.IsEmpty()) {
+            continue;
+        }
+        bool seen = false;
+        for (size_t r = 0; r < root_count; ++r) {
+            if (roots[r].root_id == rid) {
+                seen = true;
+                break;
+            }
+        }
+        if (!seen && !IntersectRects(selection_rect, candidates[i].root_bounds).IsEmpty()) {
+            roots[root_count].root_id = rid;
+            roots[root_count].first_idx = static_cast<int>(i);
+            roots[root_count].root_bounds = candidates[i].root_bounds;
+            roots[root_count].visible_hits = 0;
+            ++root_count;
+        }
+    }
+    if (root_count == 0) {
+        return -1;
+    }
+
+    // Sample a deterministic 9x9 interior grid respecting front-to-back Z-order occlusion.
+    constexpr int32_t kGridN = 9;
+    int center_root_slot = -1;
+    for (int32_t gy = 0; gy < kGridN; ++gy) {
+        const int32_t py = selection_rect.y +
+            static_cast<int32_t>((static_cast<int64_t>(gy) * 2 + 1) * selection_rect.height / (kGridN * 2));
+        for (int32_t gx = 0; gx < kGridN; ++gx) {
+            const int32_t px = selection_rect.x +
+                static_cast<int32_t>((static_cast<int64_t>(gx) * 2 + 1) * selection_rect.width / (kGridN * 2));
+            const PhysicalPoint pt{px, py};
+            for (size_t r = 0; r < root_count; ++r) {
+                if (roots[r].root_bounds.Contains(pt)) {
+                    ++roots[r].visible_hits;
+                    if (gx == kGridN / 2 && gy == kGridN / 2) {
+                        center_root_slot = static_cast<int>(r);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    int best_slot = -1;
+    int best_hits = 0;
+    for (size_t r = 0; r < root_count; ++r) {
+        if (roots[r].visible_hits > best_hits ||
+            (roots[r].visible_hits == best_hits && best_hits > 0 &&
+             static_cast<int>(r) == center_root_slot)) {
+            best_hits = roots[r].visible_hits;
+            best_slot = static_cast<int>(r);
+        }
+    }
+    return (best_slot >= 0) ? roots[static_cast<size_t>(best_slot)].first_idx : -1;
+}
+
 std::array<PhysicalRect, 8> ComputeResizeHandleRects(
     const PhysicalRect& selection_rect,
     int32_t handle_half_size_px) noexcept {

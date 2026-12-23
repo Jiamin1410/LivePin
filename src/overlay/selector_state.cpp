@@ -166,14 +166,15 @@ void SelectorStateMachine::OnLeftButtonUp(PhysicalPoint cursor_pt, bool hold_shi
                 bound_window_bounds_ = c.root_bounds;
             }
         } else {
-            // Custom dragged region: bind underlying window at drag center for Live PiP projection
-            const PhysicalPoint center{
-                selection_rect_.x + selection_rect_.width / 2,
-                selection_rect_.y + selection_rect_.height / 2};
-            const int hit_idx = HitTestTopmostSnapWindow(center, candidates_.data(), candidates_.size());
+            // Custom dragged region: bind the top-level window with largest visible overlap
+            const int hit_idx = FindBestWindowForSelectionRect(
+                selection_rect_, candidates_.data(), candidates_.size());
             if (hit_idx >= 0) {
                 bound_window_id_ = candidates_[static_cast<size_t>(hit_idx)].root_window_id;
                 bound_window_bounds_ = candidates_[static_cast<size_t>(hit_idx)].root_bounds;
+            } else {
+                bound_window_id_ = 0;
+                bound_window_bounds_ = PhysicalRect{};
             }
         }
 
@@ -193,14 +194,15 @@ void SelectorStateMachine::OnLeftButtonUp(PhysicalPoint cursor_pt, bool hold_shi
 
     if (phase_ == SelectorPhase::kMovingSelection || phase_ == SelectorPhase::kResizingSelection) {
         active_drag_handle_ = ResizeHandle::kNone;
-        // Re-bind target window under adjusted selection center
-        const PhysicalPoint center{
-            selection_rect_.x + selection_rect_.width / 2,
-            selection_rect_.y + selection_rect_.height / 2};
-        const int hit_idx = HitTestTopmostSnapWindow(center, candidates_.data(), candidates_.size());
+        // Re-bind target window with largest visible overlap under adjusted selection
+        const int hit_idx = FindBestWindowForSelectionRect(
+            selection_rect_, candidates_.data(), candidates_.size());
         if (hit_idx >= 0) {
             bound_window_id_ = candidates_[static_cast<size_t>(hit_idx)].root_window_id;
             bound_window_bounds_ = candidates_[static_cast<size_t>(hit_idx)].root_bounds;
+        } else {
+            bound_window_id_ = 0;
+            bound_window_bounds_ = PhysicalRect{};
         }
         phase_ = SelectorPhase::kAdjusting;
     }

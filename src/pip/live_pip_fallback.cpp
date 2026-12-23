@@ -1,10 +1,14 @@
 #include "livepin/pip/live_pip_window.h"
 
+#include <dwmapi.h>
+
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 
 #include "livepin/core/i18n.h"
+#include "livepin/platform/logger.h"
 #include "livepin/platform/win32_dpi.h"
 
 #ifndef WDA_EXCLUDEFROMCAPTURE
@@ -25,6 +29,11 @@ constexpr UINT kWatchIntervalMs = 1000;        // 1 Hz low-CPU region change wat
 constexpr UINT kPulseIntervalMs = 240;         // Alert border flash interval
 constexpr int32_t kWatchSampleMaxDim = 128;    // Downsampled Smart Watch grid (<= 64 KB)
 constexpr UINT kWatchHungProbeTimeoutMs = 250; // Skip hung target windows cleanly
+
+// Process-wide latch: if UpdateLayeredWindow conflicts with WDA_EXCLUDEFROMCAPTURE on the
+// current OS/driver (observed on some Windows 10 builds), subsequent fallback sessions skip
+// straight to the non-ULW double-buffered surface without re-probing.
+std::atomic<bool> g_ulw_capture_exclusion_unsupported{false};
 
 }  // namespace
 
@@ -330,20 +339,295 @@ void LivePipWindow::RunWatchTick() noexcept {
     ::SetEvent(watch_state_->wake_event.Get());
 }
 
+bool LivePipWindow::ApplyCaptureExclusion(bool log_on_failure) noexcept {
+    if (!hwnd_.IsValid() || self_capture_detected_) {
+        capture_exclusion_active_ = false;
+        return false;
+    }
+    const BOOL set_ok = ::SetWindowDisplayAffinity(hwnd_.Get(), WDA_EXCLUDEFROMCAPTURE);
+    const DWORD set_err = set_ok ? ERROR_SUCCESS : ::GetLastError();
+    DWORD actual_affinity = 0;
+    const BOOL get_ok = ::GetWindowDisplayAffinity(hwnd_.Get(), &actual_affinity);
+    const bool excluded =
+        (set_ok != FALSE) &&
+        (get_ok != FALSE) &&
+        (actual_affinity == WDA_EXCLUDEFROMCAPTURE);
+    if (!excluded && log_on_failure) {
+        LIVEPIN_LOG_WARN(
+            "PiP",
+            "WDA_EXCLUDEFROMCAPTURE inactive for fallback PiP #%u (set_ok=%d, err=%lu, get_ok=%d, affinity=0x%lX); enabling overlap anti-recursion guard",
+            static_cast<unsigned>(session_id_),
+            set_ok ? 1 : 0,
+            static_cast<unsigned long>(set_err),
+            get_ok ? 1 : 0,
+            static_cast<unsigned long>(actual_affinity));
+    }
+    capture_exclusion_active_ = excluded;
+    return excluded;
+}
+
+void LivePipWindow::MoveOutsideSourceRectIfPossible() noexcept {
+    if (!hwnd_.IsValid() || fixed_screen_source_rect_.IsEmpty()) {
+        return;
+    }
+    RECT wr{};
+    if (!::GetWindowRect(hwnd_.Get(), &wr)) {
+        return;
+    }
+    const PhysicalRect cur{wr.left, wr.top, wr.right - wr.left, wr.bottom - wr.top};
+    if (IntersectRects(cur, fixed_screen_source_rect_).IsEmpty()) {
+        return;
+    }
+    const PhysicalRect next = ComputeNonOverlappingPipBounds(
+        fixed_screen_source_rect_,
+        cur,
+        CurrentMonitorWorkArea());
+    if (next != cur) {
+        ::SetWindowPos(
+            hwnd_.Get(),
+            HWND_TOPMOST,
+            next.x,
+            next.y,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
+void LivePipWindow::RepaintFallbackSurface() noexcept {
+    if (!hwnd_.IsValid()) {
+        return;
+    }
+    if (using_layered_atomic_) {
+        RECT wr{};
+        if (::GetWindowRect(hwnd_.Get(), &wr)) {
+            PresentFallbackAtomic(
+                PhysicalRect{wr.left, wr.top, wr.right - wr.left, wr.bottom - wr.top},
+                false);
+        }
+    } else {
+        ::RedrawWindow(hwnd_.Get(), nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+    }
+}
+
+void LivePipWindow::PresentFallbackAtomic(const PhysicalRect& target_bounds, bool wait_for_vsync) noexcept {
+    if (!hwnd_.IsValid() || !using_layered_atomic_ || target_bounds.IsEmpty()) {
+        return;
+    }
+    ScopedWindowDc screen_dc(nullptr);
+    if (!screen_dc.IsValid()) {
+        return;
+    }
+
+    const int32_t cw = target_bounds.width;
+    const int32_t ch = target_bounds.height;
+    if (!paint_back_dc_.IsValid()) {
+        paint_back_dc_.Reset(::CreateCompatibleDC(screen_dc.Get()));
+    }
+    if (!paint_back_bmp_.IsValid() || paint_back_size_.width != cw || paint_back_size_.height != ch) {
+        BITMAPINFO bmi{};
+        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth = cw;
+        bmi.bmiHeader.biHeight = -ch;
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+        void* unused_bits = nullptr;
+        paint_back_bmp_.Reset(::CreateDIBSection(screen_dc.Get(), &bmi, DIB_RGB_COLORS, &unused_bits, nullptr, 0));
+        paint_back_size_ = PhysicalSize{cw, ch};
+    }
+    if (!paint_back_dc_.IsValid() || !paint_back_bmp_.IsValid()) {
+        return;
+    }
+
+    HGDIOBJ old_bmp = ::SelectObject(paint_back_dc_.Get(), paint_back_bmp_.Get());
+    PaintContentToDc(paint_back_dc_.Get(), cw, ch);
+    ::GdiFlush();
+
+    if (wait_for_vsync) {
+        // Pre-rendered BEFORE DwmFlush() so UpdateLayeredWindow atomically commits both
+        // position/size and scaled pixels in a single kernel call at the start of VSync.
+        ::DwmFlush();
+    }
+
+    POINT pt_dst{target_bounds.x, target_bounds.y};
+    SIZE sz_dst{cw, ch};
+    POINT pt_src{0, 0};
+    BLENDFUNCTION bf{AC_SRC_OVER, 0, OpacityPercentToAlphaByte(opacity_percent_), 0};
+    ::UpdateLayeredWindow(
+        hwnd_.Get(),
+        screen_dc.Get(),
+        &pt_dst,
+        &sz_dst,
+        paint_back_dc_.Get(),
+        &pt_src,
+        0,
+        &bf,
+        ULW_ALPHA);
+    ::SelectObject(paint_back_dc_.Get(), old_bmp);
+}
+
+void LivePipWindow::ResizeFallbackWindowSmooth(
+    const PhysicalRect& current_bounds,
+    const PhysicalRect& target_bounds) noexcept {
+    if (!hwnd_.IsValid() || target_bounds.IsEmpty() || target_bounds == current_bounds) {
+        return;
+    }
+    if (using_layered_atomic_) {
+        PresentFallbackAtomic(target_bounds, true);
+        return;
+    }
+
+    // Pre-render the scaled fallback image + border into paint_back_dc_ BEFORE DwmFlush()
+    // and blit inline inside WM_WINDOWPOSCHANGED immediately after NtUserSetWindowPos commits
+    // the new geometry so DWM never samples an uninitialized redirection bitmap.
+    const int32_t cw = std::max<int32_t>(1, target_bounds.width - nc_delta_w_);
+    const int32_t ch = std::max<int32_t>(1, target_bounds.height - nc_delta_h_);
+    ScopedWindowDc win_dc(hwnd_.Get());
+    if (win_dc.IsValid()) {
+        if (!paint_back_dc_.IsValid()) {
+            paint_back_dc_.Reset(::CreateCompatibleDC(win_dc.Get()));
+        }
+        if (!paint_back_bmp_.IsValid() || paint_back_size_.width != cw || paint_back_size_.height != ch) {
+            paint_back_bmp_.Reset(::CreateCompatibleBitmap(win_dc.Get(), cw, ch));
+            paint_back_size_ = PhysicalSize{cw, ch};
+        }
+        if (paint_back_dc_.IsValid() && paint_back_bmp_.IsValid()) {
+            HGDIOBJ old_bmp = ::SelectObject(paint_back_dc_.Get(), paint_back_bmp_.Get());
+            PaintContentToDc(paint_back_dc_.Get(), cw, ch);
+            ::SelectObject(paint_back_dc_.Get(), old_bmp);
+            ::GdiFlush();
+            pending_fallback_blit_ = PendingFallbackResizeBlit{true, cw, ch};
+        }
+    }
+
+    ::DwmFlush();
+    ::SetWindowPos(
+        hwnd_.Get(),
+        nullptr,
+        target_bounds.x,
+        target_bounds.y,
+        target_bounds.width,
+        target_bounds.height,
+        SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOCOPYBITS | SWP_NOSENDCHANGING);
+
+    if (pending_fallback_blit_.active) {
+        pending_fallback_blit_.active = false;
+        ::RedrawWindow(hwnd_.Get(), nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+    }
+}
+
+bool LivePipWindow::DowngradeFallbackFromUlw(const PhysicalRect& bounds) noexcept {
+    if (mode_ != PipProjectionMode::kFixedScreenCapture) {
+        return false;
+    }
+    g_ulw_capture_exclusion_unsupported.store(true, std::memory_order_release);
+    fallback_ulw_downgraded_ = true;
+    LIVEPIN_LOG_WARN(
+        "PiP",
+        "Downgrading fallback PiP #%u from UpdateLayeredWindow to standard WM_PAINT surface for capture exclusion compatibility",
+        static_cast<unsigned>(session_id_));
+
+    if (!CreateHostWindow(bounds, /*use_no_redirection=*/false, /*use_layered_atomic=*/false).ok()) {
+        return false;
+    }
+    ActivateFallbackSurface(bounds);
+    return true;
+}
+
 void LivePipWindow::ActivateFallbackSurface(const PhysicalRect& bounds) noexcept {
     if (!hwnd_.IsValid()) {
         return;
     }
-    const LONG_PTR ex = ::GetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE) | WS_EX_LAYERED;
-    ::SetWindowLongPtrW(hwnd_.Get(), GWL_EXSTYLE, ex);
-    if (mode_ == PipProjectionMode::kFixedScreenCapture) {
-        ::SetWindowDisplayAffinity(hwnd_.Get(), WDA_EXCLUDEFROMCAPTURE);
-        CaptureFallbackFrame();
+
+    // Prefer atomic UpdateLayeredWindow for 100% flicker-free VSync zoom when supported;
+    // automatically downgrade to standard double-buffered WM_PAINT if WDA_EXCLUDEFROMCAPTURE
+    // fails or is disproven by the runtime self-capture pixel probe (e.g. Win10 ULW conflict).
+    const bool want_ulw =
+        (mode_ == PipProjectionMode::kFixedScreenCapture) &&
+        !fallback_ulw_downgraded_ &&
+        !g_ulw_capture_exclusion_unsupported.load(std::memory_order_acquire);
+
+    if (want_ulw && !using_layered_atomic_) {
+        if (!CreateHostWindow(bounds, /*use_no_redirection=*/false, /*use_layered_atomic=*/true).ok()) {
+            fallback_ulw_downgraded_ = true;
+        }
     }
-    PresentFallbackAtomic(bounds);
+
+    if (using_layered_atomic_) {
+        if (prev_fallback_pixels_.empty()) {
+            capture_exclusion_active_ = true;
+            CaptureFallbackFrame();
+            pre_show_baseline_pixels_ = prev_fallback_pixels_;
+        } else if (pre_show_baseline_pixels_.empty()) {
+            pre_show_baseline_pixels_ = prev_fallback_pixels_;
+        }
+
+        // Submit initial layered bitmap BEFORE SetWindowDisplayAffinity & ShowWindow so DWM
+        // has an initialized layered surface ready to bind display affinity.
+        PresentFallbackAtomic(bounds, false);
+        (void)ApplyCaptureExclusion(false);
+
+        if (!hidden_by_boss_key_) {
+            ::ShowWindow(hwnd_.Get(), SW_SHOWNOACTIVATE);
+        }
+
+        // Verify after ShowWindow; if ULW rejects WDA_EXCLUDEFROMCAPTURE, immediately switch
+        // to the standard non-ULW surface before starting the capture timer.
+        if (!ApplyCaptureExclusion(true)) {
+            (void)DowngradeFallbackFromUlw(bounds);
+            return;
+        }
+        self_capture_probe_ticks_remaining_ = 3;
+        StartOrStopFallbackTimer();
+        StartOrStopWatchTimer();
+        return;
+    }
+
+    // Standard double-buffered WM_PAINT path (+ SetLayeredWindowAttributes only when opacity < 100%).
+    ApplyWindowAlpha();
+
+    if (mode_ == PipProjectionMode::kFixedScreenCapture) {
+        if (prev_fallback_pixels_.empty()) {
+            capture_exclusion_active_ = true;
+            CaptureFallbackFrame();
+            pre_show_baseline_pixels_ = prev_fallback_pixels_;
+        } else if (pre_show_baseline_pixels_.empty()) {
+            pre_show_baseline_pixels_ = prev_fallback_pixels_;
+        }
+        (void)ApplyCaptureExclusion(false);
+    }
+
+    ::SetWindowPos(
+        hwnd_.Get(),
+        HWND_TOPMOST,
+        bounds.x,
+        bounds.y,
+        bounds.width,
+        bounds.height,
+        SWP_NOACTIVATE);
+
+    if (mode_ == PipProjectionMode::kFixedScreenCapture && !capture_exclusion_active_) {
+        MoveOutsideSourceRectIfPossible();
+    }
+
     if (!hidden_by_boss_key_) {
         ::ShowWindow(hwnd_.Get(), SW_SHOWNOACTIVATE);
+        ::RedrawWindow(hwnd_.Get(), nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
     }
+
+    if (mode_ == PipProjectionMode::kFixedScreenCapture) {
+        if (!ApplyCaptureExclusion(true)) {
+            self_capture_probe_ticks_remaining_ = 0;
+            std::vector<uint8_t>().swap(pre_show_baseline_pixels_);
+            if (!user_repositioned_) {
+                MoveOutsideSourceRectIfPossible();
+            }
+        } else {
+            self_capture_probe_ticks_remaining_ = 3;
+        }
+    }
+
     StartOrStopFallbackTimer();
     StartOrStopWatchTimer();
 }
@@ -352,6 +636,23 @@ bool LivePipWindow::CaptureFallbackFrame() noexcept {
     if (fixed_screen_source_rect_.IsEmpty()) {
         return false;
     }
+
+    PhysicalRect cur_win_rc{};
+    bool overlaps_source = false;
+    if (hwnd_.IsValid() && !hidden_by_boss_key_ && ::IsWindowVisible(hwnd_.Get())) {
+        RECT wr{};
+        if (::GetWindowRect(hwnd_.Get(), &wr)) {
+            cur_win_rc = PhysicalRect{wr.left, wr.top, wr.right - wr.left, wr.bottom - wr.top};
+            overlaps_source = !IntersectRects(cur_win_rc, fixed_screen_source_rect_).IsEmpty();
+        }
+    }
+
+    // Hard anti-recursion gate: if OS capture exclusion is inactive/disproven and the PiP window
+    // overlaps the sampled screen rect, keep the last clean frame until moved away.
+    if (overlaps_source && !capture_exclusion_active_) {
+        return false;
+    }
+
     ScopedWindowDc screen_dc(nullptr);
     if (!screen_dc.IsValid()) {
         return false;
@@ -394,6 +695,55 @@ bool LivePipWindow::CaptureFallbackFrame() noexcept {
     }
     ::GdiFlush();
 
+    if (overlaps_source && self_capture_probe_ticks_remaining_ > 0) {
+        const COLORREF accent = CurrentBorderColor();
+        const uint32_t inner_rgb =
+            (static_cast<uint32_t>(GetRValue(accent)) << 16) |
+            (static_cast<uint32_t>(GetGValue(accent)) << 8) |
+            static_cast<uint32_t>(GetBValue(accent));
+        const uint8_t* baseline_ptr =
+            (pre_show_baseline_pixels_.size() == total_bytes)
+                ? pre_show_baseline_pixels_.data()
+                : nullptr;
+        const bool self_captured = DetectSelfBorderInCapturedFrame(
+            fallback_pixels_,
+            sw,
+            sh,
+            fixed_screen_source_rect_,
+            cur_win_rc,
+            0x0F172Au,
+            inner_rgb,
+            baseline_ptr,
+            OpacityPercentToAlphaByte(opacity_percent_));
+        if (self_captured) {
+            if (prev_fallback_pixels_.size() == total_bytes) {
+                std::memcpy(fallback_pixels_, prev_fallback_pixels_.data(), total_bytes);
+            }
+            if (using_layered_atomic_) {
+                // First try downgrading from UpdateLayeredWindow to a standard WM_PAINT window,
+                // which fixes WDA_EXCLUDEFROMCAPTURE on Windows 10 builds where ULW conflicts.
+                (void)DowngradeFallbackFromUlw(cur_win_rc);
+                return false;
+            }
+            self_capture_detected_ = true;
+            capture_exclusion_active_ = false;
+            self_capture_probe_ticks_remaining_ = 0;
+            std::vector<uint8_t>().swap(pre_show_baseline_pixels_);
+            LIVEPIN_LOG_WARN(
+                "PiP",
+                "Detected self-capture in fallback BitBlt for PiP #%u despite WDA_EXCLUDEFROMCAPTURE; engaging anti-recursion guard",
+                static_cast<unsigned>(session_id_));
+            if (!user_repositioned_) {
+                MoveOutsideSourceRectIfPossible();
+            }
+            return false;
+        }
+        --self_capture_probe_ticks_remaining_;
+        if (self_capture_probe_ticks_remaining_ == 0) {
+            std::vector<uint8_t>().swap(pre_show_baseline_pixels_);
+        }
+    }
+
     if (!newly_allocated &&
         prev_fallback_pixels_.size() == total_bytes &&
         std::memcmp(prev_fallback_pixels_.data(), fallback_pixels_, total_bytes) == 0) {
@@ -402,57 +752,6 @@ bool LivePipWindow::CaptureFallbackFrame() noexcept {
     prev_fallback_pixels_.resize(total_bytes);
     std::memcpy(prev_fallback_pixels_.data(), fallback_pixels_, total_bytes);
     return true;
-}
-
-void LivePipWindow::PresentFallbackAtomic(const PhysicalRect& target_bounds) noexcept {
-    if (!hwnd_.IsValid() || target_bounds.IsEmpty()) {
-        return;
-    }
-    ScopedWindowDc screen_dc(nullptr);
-    if (!screen_dc.IsValid()) {
-        return;
-    }
-
-    const int32_t cw = target_bounds.width;
-    const int32_t ch = target_bounds.height;
-    if (!paint_back_dc_.IsValid()) {
-        paint_back_dc_.Reset(::CreateCompatibleDC(screen_dc.Get()));
-    }
-    if (!paint_back_bmp_.IsValid() || paint_back_size_.width != cw || paint_back_size_.height != ch) {
-        // Use a top-down 32-bit DIBSection directly so UpdateLayeredWindow avoids kernel DDB conversion.
-        BITMAPINFO bmi{};
-        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-        bmi.bmiHeader.biWidth = cw;
-        bmi.bmiHeader.biHeight = -ch;
-        bmi.bmiHeader.biPlanes = 1;
-        bmi.bmiHeader.biBitCount = 32;
-        bmi.bmiHeader.biCompression = BI_RGB;
-        void* unused_bits = nullptr;
-        paint_back_bmp_.Reset(::CreateDIBSection(screen_dc.Get(), &bmi, DIB_RGB_COLORS, &unused_bits, nullptr, 0));
-        paint_back_size_ = PhysicalSize{cw, ch};
-    }
-    if (!paint_back_dc_.IsValid() || !paint_back_bmp_.IsValid()) {
-        return;
-    }
-
-    HGDIOBJ old_bmp = ::SelectObject(paint_back_dc_.Get(), paint_back_bmp_.Get());
-    PaintContentToDc(paint_back_dc_.Get(), cw, ch);
-
-    POINT pt_dst{target_bounds.x, target_bounds.y};
-    SIZE sz_dst{cw, ch};
-    POINT pt_src{0, 0};
-    BLENDFUNCTION bf{AC_SRC_OVER, 0, OpacityPercentToAlphaByte(opacity_percent_), 0};
-    ::UpdateLayeredWindow(
-        hwnd_.Get(),
-        screen_dc.Get(),
-        &pt_dst,
-        &sz_dst,
-        paint_back_dc_.Get(),
-        &pt_src,
-        0,
-        &bf,
-        ULW_ALPHA);
-    ::SelectObject(paint_back_dc_.Get(), old_bmp);
 }
 
 void LivePipWindow::PaintBorderStripsOnly(HDC hdc, int cw, int ch) const noexcept {
@@ -468,7 +767,7 @@ void LivePipWindow::PaintBorderStripsOnly(HDC hdc, int cw, int ch) const noexcep
 }
 
 void LivePipWindow::PaintWindow(HDC hdc) noexcept {
-    if (UseLayeredAtomicSurface() || using_no_redirection_) {
+    if (using_no_redirection_ || using_layered_atomic_) {
         return;
     }
     RECT rc{};

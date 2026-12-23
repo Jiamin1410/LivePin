@@ -58,6 +58,30 @@ PhysicalRect ComputeInitialPipWindowBounds(
     const PhysicalRect& monitor_work_area,
     int32_t border_thickness_px) noexcept;
 
+// Computes a non-overlapping placement adjacent to `source_screen_rect` inside
+// `monitor_work_area` for fallback PiP windows when OS capture exclusion is unavailable.
+// Returns `current_pip_bounds` unchanged if no non-overlapping spot fits.
+PhysicalRect ComputeNonOverlappingPipBounds(
+    const PhysicalRect& source_screen_rect,
+    const PhysicalRect& current_pip_bounds,
+    const PhysicalRect& monitor_work_area,
+    int32_t gap_px = 16) noexcept;
+
+// Inspects a top-down BGRA32 screen capture of `source_screen_rect` along the visible
+// 2px perimeter edges of `pip_window_rect` to detect whether the capture erroneously
+// included the PiP window's own outer/inner border (self-capture recursion).
+// `outer_rgb` and `inner_rgb` are packed 0x00RRGGBB values.
+bool DetectSelfBorderInCapturedFrame(
+    const uint8_t* bgra_pixels,
+    int32_t frame_w,
+    int32_t frame_h,
+    const PhysicalRect& source_screen_rect,
+    const PhysicalRect& pip_window_rect,
+    uint32_t outer_rgb,
+    uint32_t inner_rgb,
+    const uint8_t* baseline_bgra = nullptr,
+    uint8_t window_alpha = 255) noexcept;
+
 enum class PipWatchMode : uint8_t {
     kOff = 0,
     kAlertOnChange = 1,  // Alert when region pixels change significantly
