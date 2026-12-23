@@ -258,7 +258,25 @@ void RegionSelectorOverlay::DismissSession(bool notify_cancel) {
     if (was_active && notify_cancel && completion_callback_) {
         SelectionOutcome cancelled{};
         cancelled.action = SelectorAction::kCancel;
-        completion_callback_(cancelled);
+        completion_callback_(std::move(cancelled));
+    }
+}
+
+void RegionSelectorOverlay::DispatchCompletedSelection() {
+    SelectionOutcome result = state_.Outcome();
+    const bool needs_frozen_image =
+        result.action == SelectorAction::kConfirmLiveSticky ||
+        result.action == SelectorAction::kConfirmCopyImage ||
+        result.action == SelectorAction::kConfirmSaveImage;
+    if (needs_frozen_image && !result.selection_rect.IsEmpty() && snapshot_.IsValid()) {
+        if (snapshot_.CropBgra(result.selection_rect, &result.captured_bgra)) {
+            result.captured_width = result.selection_rect.width;
+            result.captured_height = result.selection_rect.height;
+        }
+    }
+    DismissSession(false);
+    if (completion_callback_) {
+        completion_callback_(std::move(result));
     }
 }
 
@@ -428,11 +446,7 @@ LRESULT RegionSelectorOverlay::HandleMessage(
             state_.OnLeftButtonUp(pt, shift_held);
 
             if (state_.Phase() == SelectorPhase::kCompleted) {
-                const SelectionOutcome result = state_.Outcome();
-                DismissSession(false);
-                if (completion_callback_) {
-                    completion_callback_(result);
-                }
+                DispatchCompletedSelection();
                 return 0;
             }
             if (state_.Phase() == SelectorPhase::kCancelled) {
@@ -450,11 +464,7 @@ LRESULT RegionSelectorOverlay::HandleMessage(
                 state_.ActiveRect().Contains(ClientToScreenPhysical(SignedLowWord(lparam), SignedHighWord(lparam)))) {
                 state_.ConfirmWithAction(SelectorAction::kConfirmLiveSticky);
                 if (state_.Phase() == SelectorPhase::kCompleted) {
-                    const SelectionOutcome result = state_.Outcome();
-                    DismissSession(false);
-                    if (completion_callback_) {
-                        completion_callback_(result);
-                    }
+                    DispatchCompletedSelection();
                 }
             }
             return 0;
@@ -524,11 +534,7 @@ LRESULT RegionSelectorOverlay::HandleMessage(
                     return 0;
             }
             if (state_.Phase() == SelectorPhase::kCompleted) {
-                const SelectionOutcome result = state_.Outcome();
-                DismissSession(false);
-                if (completion_callback_) {
-                    completion_callback_(result);
-                }
+                DispatchCompletedSelection();
             }
             return 0;
         }

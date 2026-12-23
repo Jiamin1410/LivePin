@@ -60,6 +60,12 @@ Result<uint32_t> StickySessionManager::CreateFromRegion(
     }
 
     const PhysicalRect& rect = selection.selection_rect;
+    if (selection.HasCapturedImage() &&
+        selection.captured_width == rect.width &&
+        selection.captured_height == rect.height) {
+        return CreateFromBgra(rect, selection.captured_bgra, rect.width, rect.height, app_config);
+    }
+
     auto capturer = CreateScreenCapturer(rect, true);  // fast, synchronous GDI snapshot of selected rect
     if (!capturer) {
         return Result<uint32_t>::Err(ErrorCode::kSystemApiFailure, "Failed to initialize sticky screen capturer");

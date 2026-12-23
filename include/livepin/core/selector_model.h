@@ -99,6 +99,19 @@ struct SelectionOutcome {
     uint64_t target_window_id = 0;
     PhysicalRect target_window_bounds;
     PhysicalRect window_relative_rect;
+    // Frozen BGRA32 pixels (top-down, tightly packed stride = width * 4) cropped from the
+    // desktop snapshot captured when the selector was activated. Populated for still-image
+    // actions so transient on-screen content is preserved even if it disappears before confirm.
+    std::vector<uint8_t> captured_bgra;
+    int32_t captured_width = 0;
+    int32_t captured_height = 0;
+
+    bool HasCapturedImage() const noexcept {
+        return captured_width > 0 &&
+               captured_height > 0 &&
+               captured_bgra.size() ==
+                   static_cast<size_t>(captured_width) * static_cast<size_t>(captured_height) * 4u;
+    }
 };
 
 // Returns index into `candidates` (ordered front-to-back in Z-order) respecting

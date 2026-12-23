@@ -37,7 +37,7 @@ struct SelectorBenchmarkReport {
 
 class RegionSelectorOverlay {
 public:
-    using CompletionCallback = std::function<void(const SelectionOutcome&)>;
+    using CompletionCallback = std::function<void(SelectionOutcome)>;
 
     RegionSelectorOverlay() = default;
     ~RegionSelectorOverlay() noexcept;
@@ -55,6 +55,7 @@ public:
     Status Activate(SelectorEntryIntent intent, double* out_first_frame_ms = nullptr);
     void DismissSession(bool notify_cancel);
     bool IsActive() const noexcept { return session_active_; }
+    HWND Hwnd() const noexcept { return overlay_hwnd_.Get(); }
 
     // Automated quality-gate benchmark: executes `cycles` full open -> snapshot ->
     // Z-order scan -> Direct2D render frame -> cancel teardowns and collects telemetry.
@@ -66,6 +67,7 @@ private:
 
     Status EnsureRenderTarget(int32_t width_px, int32_t height_px) noexcept;
     void ReleaseSessionGpuAndCpuSurfaces() noexcept;
+    void DispatchCompletedSelection();
 
     void RenderFrame() noexcept;
     void RenderFloatingToolbar(

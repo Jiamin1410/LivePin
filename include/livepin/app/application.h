@@ -62,7 +62,7 @@ private:
 
     void OnHotkeyTriggered(HotkeyAction action);
     void OnTrayCommand(TrayCommand cmd);
-    void OnSelectionCompleted(const SelectionOutcome& outcome);
+    void OnSelectionCompleted(SelectionOutcome outcome);
     void OpenSettingsWindow();
     void OpenRecentCapturesWindow();
     void RestoreLatestCaptureAsSticky();

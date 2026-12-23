@@ -223,8 +223,8 @@ Status Application::Initialize(HINSTANCE hinstance, const AppLaunchOptions& opti
         host_hwnd_.Reset();
         return sel_st;
     }
-    selector_overlay_.SetCompletionCallback([this](const SelectionOutcome& outcome) {
-        OnSelectionCompleted(outcome);
+    selector_overlay_.SetCompletionCallback([this](SelectionOutcome outcome) {
+        OnSelectionCompleted(std::move(outcome));
     });
 
     if (Status pip_st = pip_manager_.Initialize(hinstance_, host_hwnd_.Get()); !pip_st.ok()) {
@@ -524,7 +524,7 @@ void Application::OnHotkeyTriggered(HotkeyAction action) {
     }
 }
 
-void Application::OnSelectionCompleted(const SelectionOutcome& outcome) {
+void Application::OnSelectionCompleted(SelectionOutcome outcome) {
     if (outcome.action == SelectorAction::kCancel || outcome.action == SelectorAction::kNone) {
         LIVEPIN_LOG_INFO("App", "Region selection cancelled by user");
         return;
@@ -593,16 +593,23 @@ void Application::OnSelectionCompleted(const SelectionOutcome& outcome) {
         outcome.action == SelectorAction::kConfirmCopyImage ||
         outcome.action == SelectorAction::kConfirmSaveImage) {
         const PhysicalRect& rect = outcome.selection_rect;
-        auto capturer = CreateScreenCapturer(rect, true);
-        if (!capturer) {
-            tray_controller_.ShowBalloonNotification(Tr(L"截图失败", L"Capture Failed"), Tr(L"无法初始化屏幕采集器", L"Could not initialize screen capturer"));
-            return;
-        }
-        std::vector<uint8_t> pixels(static_cast<size_t>(rect.width) * static_cast<size_t>(rect.height) * 4u, 0);
-        const Status cap_st = capturer->CaptureInto(pixels.data(), rect.width * 4);
-        if (!cap_st.ok()) {
-            tray_controller_.ShowBalloonNotification(Tr(L"截图失败", L"Capture Failed"), Utf8ToWideLossy(cap_st.message));
-            return;
+        std::vector<uint8_t> pixels;
+        if (outcome.HasCapturedImage() &&
+            outcome.captured_width == rect.width &&
+            outcome.captured_height == rect.height) {
+            pixels = std::move(outcome.captured_bgra);
+        } else {
+            auto capturer = CreateScreenCapturer(rect, true);
+            if (!capturer) {
+                tray_controller_.ShowBalloonNotification(Tr(L"截图失败", L"Capture Failed"), Tr(L"无法初始化屏幕采集器", L"Could not initialize screen capturer"));
+                return;
+            }
+            pixels.assign(static_cast<size_t>(rect.width) * static_cast<size_t>(rect.height) * 4u, 0);
+            const Status cap_st = capturer->CaptureInto(pixels.data(), rect.width * 4);
+            if (!cap_st.ok()) {
+                tray_controller_.ShowBalloonNotification(Tr(L"截图失败", L"Capture Failed"), Utf8ToWideLossy(cap_st.message));
+                return;
+            }
         }
 
         if (outcome.action == SelectorAction::kConfirmLiveSticky) {

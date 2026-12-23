@@ -1,6 +1,7 @@
 #include "livepin/platform/desktop_snapshot.h"
 
 #include <algorithm>
+#include <cstring>
 
 #include "livepin/platform/logger.h"
 
@@ -346,6 +347,54 @@ RgbColor DesktopSnapshot::SamplePixel(PhysicalPoint screen_pt) const noexcept {
     const uint8_t* row = pixels_ + static_cast<size_t>(local_y) * pitch_bytes_;
     const uint8_t* bgra = row + static_cast<size_t>(local_x) * 4u;
     return RgbColor{bgra[2], bgra[1], bgra[0]};
+}
+
+bool DesktopSnapshot::CopyBgraSubrect(
+    const uint8_t* src_pixels,
+    uint32_t src_pitch_bytes,
+    const PhysicalRect& src_bounds,
+    const PhysicalRect& region,
+    std::vector<uint8_t>* out_bgra) {
+    if (src_pixels == nullptr || out_bgra == nullptr ||
+        src_bounds.IsEmpty() || region.IsEmpty()) {
+        return false;
+    }
+    if (static_cast<size_t>(src_pitch_bytes) < static_cast<size_t>(src_bounds.width) * 4u) {
+        return false;
+    }
+    if (region.Left() < src_bounds.Left() ||
+        region.Top() < src_bounds.Top() ||
+        region.Right() > src_bounds.Right() ||
+        region.Bottom() > src_bounds.Bottom()) {
+        return false;
+    }
+
+    const int32_t local_x = region.x - src_bounds.x;
+    const int32_t local_y = region.y - src_bounds.y;
+    const size_t row_bytes = static_cast<size_t>(region.width) * 4u;
+    const size_t total_bytes = row_bytes * static_cast<size_t>(region.height);
+
+    out_bgra->resize(total_bytes);
+    for (int32_t y = 0; y < region.height; ++y) {
+        const uint8_t* src_row = src_pixels +
+                                 static_cast<size_t>(local_y + y) * static_cast<size_t>(src_pitch_bytes) +
+                                 static_cast<size_t>(local_x) * 4u;
+        uint8_t* dst_row = out_bgra->data() + static_cast<size_t>(y) * row_bytes;
+        std::memcpy(dst_row, src_row, row_bytes);
+        for (int32_t x = 0; x < region.width; ++x) {
+            dst_row[static_cast<size_t>(x) * 4u + 3u] = 255u;
+        }
+    }
+    return true;
+}
+
+bool DesktopSnapshot::CropBgra(
+    const PhysicalRect& region,
+    std::vector<uint8_t>* out_bgra) const {
+    if (!IsValid()) {
+        return false;
+    }
+    return CopyBgraSubrect(pixels_, pitch_bytes_, virtual_bounds_, region, out_bgra);
 }
 
 }  // namespace livepin

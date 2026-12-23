@@ -12,6 +12,7 @@
 #include <dxgi1_2.h>
 
 #include <cstdint>
+#include <vector>
 
 #include "livepin/core/dpi_geometry.h"
 #include "livepin/core/selector_model.h"
@@ -50,6 +51,18 @@ public:
 
     // O(1) physical pixel RGB lookup for cursor-following crosshair magnifier.
     RgbColor SamplePixel(PhysicalPoint screen_pt) const noexcept;
+
+    // Crops `region` (in virtual-screen physical coordinates) out of the frozen snapshot
+    // into a tightly packed top-down BGRA32 buffer (stride = region.width * 4, alpha = 255).
+    bool CropBgra(const PhysicalRect& region, std::vector<uint8_t>* out_bgra) const;
+
+    // Pure sub-rectangle BGRA32 crop helper (supports negative virtual origin and padded pitch).
+    static bool CopyBgraSubrect(
+        const uint8_t* src_pixels,
+        uint32_t src_pitch_bytes,
+        const PhysicalRect& src_bounds,
+        const PhysicalRect& region,
+        std::vector<uint8_t>* out_bgra);
 
 private:
     bool TryCaptureViaDxgi(const PhysicalRect& bounds) noexcept;
