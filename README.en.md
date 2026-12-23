@@ -6,7 +6,9 @@
 
 It brings three everyday screen workflows into one small tool: **Screenshot (with annotations & offline OCR)**, **Region GIF Recording straight to clipboard**, and **Live Picture-in-Picture (PiP) region pinning**.
 
-![LivePin Overview](docs/images/hero-overview.png)
+Press `Alt + 2` to select the training progress bar in your terminal. Switch back to your editor and watch the pinned progress bar keep moving.
+
+![Training progress updates over the editor as the pinned window is resized](docs/images/demo-pip.gif)
 
 ---
 
@@ -16,7 +18,7 @@ It brings three everyday screen workflows into one small tool: **Screenshot (wit
 
 Selecting a region creates a borderless always-on-top sticky window so you can reference, annotate, or copy text from it while working elsewhere.
 
-![Screenshot, Annotation and Offline OCR](docs/images/feature-screenshot.png)
+![Pin an API diagnostic panel, mark an error code and use offline OCR on the screenshot](docs/images/demo-sticky-ocr.gif)
 
 - **Annotations & Privacy Redaction**: Rectangle, tapered arrow, freehand brush, inline text (with native IME support), **mosaic pixelation**, and **opaque redaction bars**, paired with 6 colors, 3 stroke/block presets, `Ctrl + Z` / `Ctrl + Y` undo/redo, automatic redaction sync to in-memory history and OCR input, and fail-closed irreversible pixel baking on copy/save (never falls back to unredacted raw pixels).
 - **Offline Text Extraction**: Click the OCR icon to highlight and copy text directly on the screenshot. Uses lazy-loaded local `PP-OCRv4` models via ONNX Runtime when installed (unloaded automatically when sticky windows close), and falls back to built-in Windows Offline OCR otherwise. **No images are ever uploaded.**
@@ -34,7 +36,7 @@ Selecting a region creates a borderless always-on-top sticky window so you can r
 
 Select any area on screen to record a short GIF; when you stop, it is written directly to the clipboard so you can paste without hunting for files.
 
-![Instant GIF to Clipboard](docs/images/feature-gif.png)
+![Record a settings toggle and a Deploy button click, then stop to create a GIF](docs/images/demo-gif.gif)
 
 - **Stop & Paste**: Copies both file (`CF_HDROP`) and image formats to the clipboard so `Ctrl + V` works directly in chat apps, browsers, and issue trackers.
 - **Clean Capture**: The dashed recording border excludes itself from capture (`WDA_EXCLUDEFROMCAPTURE`); cursor and click ripples are optional.
@@ -50,8 +52,6 @@ Select any area on screen to record a short GIF; when you stop, it is written di
 
 Pin a live region of any window on top of your desktop. Even when other fullscreen applications cover the source window, the pinned region continues updating smoothly.
 
-![Live PiP Window](docs/images/feature-pip.png)
-
 - **Low-Overhead Hardware Projection**: Powered by the Windows DWM Thumbnail API with near-zero CPU usage.
 - **Clean Floating Workflow**: Drag with edge snapping, scroll wheel to resize, `Ctrl + wheel` for opacity, double-click / `Enter` / `Space` to raise the source window, `Ctrl + C` to copy the current frame, `E` to convert into an interactive sticky card (annotations & offline OCR), `Esc` to close, and global **`Alt + 4`** to hide/restore all pinned windows.
 - **Smart Watch Alerts**: Right-click to enable **Alert on Change** (serial output, logs, dashboard spikes) or **Alert on Idle** (build/download completion); runs on a non-blocking background worker with downsampled diffing and hung-window isolation, notifying via amber border pulses and tray toast without stealing focus.
@@ -61,6 +61,14 @@ Pin a live region of any window on top of your desktop. Even when other fullscre
 - Watching a terminal build log, model training output, or download progress bar in the corner while working fullscreen.
 - Cropping a live dashboard metric, stock ticker, or countdown timer without the surrounding browser chrome.
 - Pinning a shared meeting slide or tutorial section while taking notes or coding.
+
+---
+
+### 4. Recover a Recent Screenshot
+
+Closed a sticky window too soon? Right-click the LivePin tray icon and open **Recent Captures**. Click a thumbnail to preview it, then copy, pin or save the image.
+
+![Browse recent captures, open a larger preview and copy a screenshot](docs/images/demo-history.gif)
 
 ---
 
