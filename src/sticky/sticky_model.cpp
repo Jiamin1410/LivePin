@@ -470,4 +470,67 @@ void SampleBoxBackgroundAndForeground(
     if (out_fg != nullptr) *out_fg = fg;
 }
 
+StickyChromePlacement ComputeAnchoredStickyPlacement(
+    const PhysicalRect& image_screen_rect,
+    const PhysicalRect& work_area,
+    int32_t frame_pad_px,
+    int32_t min_window_width_px,
+    int32_t toolbar_height_px,
+    int32_t style_bar_height_px,
+    bool toolbar_visible) noexcept {
+    StickyChromePlacement out{};
+    const int32_t pad = std::max<int32_t>(0, frame_pad_px);
+    const int32_t img_w = std::max<int32_t>(1, image_screen_rect.width);
+    const int32_t img_h = std::max<int32_t>(1, image_screen_rect.height);
+    const int32_t tb_h = toolbar_visible ? std::max<int32_t>(0, toolbar_height_px) : 0;
+    const int32_t st_h = toolbar_visible ? std::max<int32_t>(0, style_bar_height_px) : 0;
+    const int32_t chrome_h = tb_h + st_h;
+
+    const int32_t min_w = toolbar_visible ? std::max<int32_t>(16, min_window_width_px) : 16;
+    const int32_t win_w = std::max(min_w, img_w + pad * 2);
+    const int32_t win_h = std::max<int32_t>(16, img_h + pad * 2 + chrome_h);
+
+    bool above = false;
+    if (toolbar_visible && chrome_h > 0 && !work_area.IsEmpty()) {
+        const int32_t space_below = work_area.Bottom() - (image_screen_rect.Bottom() + pad);
+        const int32_t space_above = (image_screen_rect.y - pad) - work_area.y;
+        if (space_below < chrome_h && space_above > space_below) {
+            above = true;
+        }
+    }
+
+    const int32_t avail_w = std::max<int32_t>(1, win_w - pad * 2);
+    const int32_t img_off_x = pad + (avail_w - img_w) / 2;
+    const int32_t img_off_y = above ? (pad + chrome_h) : pad;
+
+    PhysicalRect bounds{
+        image_screen_rect.x - img_off_x,
+        image_screen_rect.y - img_off_y,
+        win_w,
+        win_h};
+
+    if (!work_area.IsEmpty()) {
+        if (bounds.width <= work_area.width) {
+            if (bounds.x < work_area.x) {
+                bounds.x = work_area.x;
+            } else if (bounds.Right() > work_area.Right()) {
+                bounds.x = work_area.Right() - bounds.width;
+            }
+        }
+        if (bounds.height <= work_area.height) {
+            if (bounds.y < work_area.y) {
+                bounds.y = work_area.y;
+            } else if (bounds.Bottom() > work_area.Bottom()) {
+                bounds.y = work_area.Bottom() - bounds.height;
+            }
+        }
+    }
+
+    out.window_bounds = bounds;
+    out.image_offset_x = img_off_x;
+    out.image_offset_y = img_off_y;
+    out.toolbar_above = above;
+    return out;
+}
+
 }  // namespace livepin

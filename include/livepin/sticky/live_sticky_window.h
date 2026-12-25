@@ -47,6 +47,10 @@ public:
     static constexpr int32_t kFramePadPx = 2;
     static constexpr int32_t kToolbarRowHeightDip = 28;
     static constexpr int32_t kStyleBarRowHeightDip = 24;
+    static constexpr UINT_PTR kTimerStatusHideId = 0x5601;
+    static constexpr UINT_PTR kTimerToolbarHideId = 0x5602;
+    static constexpr UINT kToolbarHideDelayMs = 180;
+    static constexpr UINT kToolbarIdleHideDelayMs = 2500;
 
     using CloseCallback = std::function<void(uint32_t session_id, bool close_all)>;
     using PrivacySyncCallback = std::function<void(
@@ -78,6 +82,8 @@ public:
     HWND Hwnd() const noexcept { return hwnd_.Get(); }
     bool HasOcrResult() const noexcept { return ocr_ready_; }
     bool HasPrivacyAnnotations() const noexcept { return annotations_.HasPrivacyAnnotations(); }
+    bool IsToolbarVisible() const noexcept { return toolbar_visible_; }
+    bool IsToolbarAbove() const noexcept { return toolbar_above_; }
 
     void AddAnnotation(AnnotationItem item) noexcept;
     bool BakeAnnotatedImageBgra(std::vector<uint8_t>* out_bgra) noexcept;
@@ -161,6 +167,13 @@ private:
     void ApplyWindowOpacity() noexcept;
     void ApplyZoomNotches(int notches) noexcept;
     void ResizeWindowForLayout(int32_t target_img_w, int32_t target_img_h) noexcept;
+    bool IsToolbarForcedVisible() const noexcept;
+    void SetToolbarVisible(bool visible) noexcept;
+    void HideToolbarFromTimer() noexcept;
+    void ScheduleToolbarHideIfIdle(UINT delay_ms = kToolbarHideDelayMs) noexcept;
+    void SyncMouseInsideFromCursor() noexcept;
+    PhysicalRect CurrentImageScreenRect() const noexcept;
+    void ApplyAnchoredImageRect(const PhysicalRect& img_scr) noexcept;
     void CopySelectedTextOrImage() noexcept;
     void SelectAllOcrText() noexcept;
     void ShowBannerStatus(std::wstring text, UINT duration_ms = 1800) noexcept;
@@ -213,6 +226,12 @@ private:
     bool live_text_active_ = false;
     bool drawing_annotation_ = false;
     bool mouse_inside_ = false;
+    bool toolbar_visible_ = false;
+    bool toolbar_above_ = false;
+    bool suppress_same_pos_reveal_ = false;
+    POINT last_mouse_client_pt_{};
+    POINT suppressed_client_pt_{};
+    POINT suppressed_screen_pt_{};
     ToolbarBtn hover_btn_ = ToolbarBtn::kNone;
     std::vector<ToolbarHit> toolbar_hits_;
 

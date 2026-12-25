@@ -25,6 +25,7 @@ float LiveStickyWindow::ScaleDip(float dip) const noexcept {
 }
 
 int32_t LiveStickyWindow::ComputeToolbarHeightPx(int32_t win_w_px) const noexcept {
+    if (!toolbar_visible_) return 0;
     const float btn_w = ScaleDip(26.0f);
     const float gap = ScaleDip(3.0f);
     const float pad_x = static_cast<float>(kFramePadPx * 2) + ScaleDip(8.0f);
@@ -35,7 +36,7 @@ int32_t LiveStickyWindow::ComputeToolbarHeightPx(int32_t win_w_px) const noexcep
 }
 
 int32_t LiveStickyWindow::ComputeStyleBarHeightPx(int32_t win_w_px) const noexcept {
-    if (active_tool_ == AnnotationTool::kNone) return 0;
+    if (!toolbar_visible_ || active_tool_ == AnnotationTool::kNone) return 0;
     const float item_w = ScaleDip(20.0f);
     const float gap = ScaleDip(4.0f);
     const float pad_x = static_cast<float>(kFramePadPx * 2) + ScaleDip(8.0f);
@@ -51,15 +52,26 @@ void LiveStickyWindow::ComputeLayoutMetrics(
     float* out_style_h,
     float* out_tb_y,
     float* out_tb_h) const noexcept {
-    const int32_t cw_i = std::max<int32_t>(1, rt_w_);
+    int32_t cw_i = rt_w_;
+    int32_t ch_i = rt_h_;
+    if ((cw_i <= 0 || ch_i <= 0) && hwnd_.IsValid()) {
+        RECT rc{};
+        if (::GetWindowRect(hwnd_.Get(), &rc)) {
+            cw_i = rc.right - rc.left;
+            ch_i = rc.bottom - rc.top;
+        }
+    }
+    cw_i = std::max<int32_t>(1, cw_i);
+    ch_i = std::max<int32_t>(1, ch_i);
     const float cw = static_cast<float>(cw_i);
-    const float ch = static_cast<float>(std::max<int32_t>(1, rt_h_));
+    const float ch = static_cast<float>(ch_i);
     const float pad = static_cast<float>(kFramePadPx);
     const float tb_h = static_cast<float>(ComputeToolbarHeightPx(cw_i));
     const float style_h = static_cast<float>(ComputeStyleBarHeightPx(cw_i));
+    const float chrome_h = tb_h + style_h;
 
     const float avail_w = std::max(1.0f, cw - pad * 2.0f);
-    const float avail_h = std::max(1.0f, ch - pad * 2.0f - tb_h - style_h);
+    const float avail_h = std::max(1.0f, ch - pad * 2.0f - chrome_h);
     float draw_w = avail_w;
     float draw_h = avail_h;
     if (img_w_ > 0 && img_h_ > 0) {
@@ -69,14 +81,27 @@ void LiveStickyWindow::ComputeLayoutMetrics(
         draw_w = std::max(1.0f, std::round(static_cast<float>(img_w_) * fit));
         draw_h = std::max(1.0f, std::round(static_cast<float>(img_h_) * fit));
     }
+    const float img_area_top = (toolbar_visible_ && toolbar_above_) ? (pad + chrome_h) : pad;
     const float img_x = pad + std::floor((avail_w - draw_w) * 0.5f);
-    const float img_y = pad + std::floor((avail_h - draw_h) * 0.5f);
+    const float img_y = img_area_top + std::floor((avail_h - draw_h) * 0.5f);
     if (out_img_rc != nullptr) {
         *out_img_rc = D2D1::RectF(img_x, img_y, img_x + draw_w, img_y + draw_h);
     }
-    if (out_style_y != nullptr) *out_style_y = pad + avail_h;
+
+    float style_y = 0.0f;
+    float tb_y = 0.0f;
+    if (toolbar_visible_) {
+        if (toolbar_above_) {
+            tb_y = pad;
+            style_y = pad + tb_h;
+        } else {
+            style_y = pad + avail_h;
+            tb_y = pad + avail_h + style_h;
+        }
+    }
+    if (out_style_y != nullptr) *out_style_y = style_y;
     if (out_style_h != nullptr) *out_style_h = style_h;
-    if (out_tb_y != nullptr) *out_tb_y = pad + avail_h + style_h;
+    if (out_tb_y != nullptr) *out_tb_y = tb_y;
     if (out_tb_h != nullptr) *out_tb_h = tb_h;
 }
 
@@ -182,6 +207,9 @@ void LiveStickyWindow::RebuildToolbarButtons(
     float width_px,
     float /*tb_h*/) noexcept {
     toolbar_hits_.clear();
+    if (!toolbar_visible_) {
+        return;
+    }
     const float start_x = static_cast<float>(kFramePadPx) + ScaleDip(4.0f);
     const float max_x = width_px - static_cast<float>(kFramePadPx) - ScaleDip(4.0f);
 
@@ -451,18 +479,39 @@ void LiveStickyWindow::Render(const PhysicalRect* new_bounds) noexcept {
         }
     }
 
-    if (style_h > 4.0f) {
-        RenderStyleBar(rt_.Get(), style_y, static_cast<float>(rt_w_), style_h);
+    if (toolbar_visible_) {
+        if (style_h > 4.0f) {
+            RenderStyleBar(rt_.Get(), style_y, static_cast<float>(rt_w_), style_h);
+        }
+        if (tb_h > 4.0f) {
+            RenderToolbar(rt_.Get(), tb_y, static_cast<float>(rt_w_), tb_h);
+        }
+        ComPtr<ID2D1SolidColorBrush> sep_brush;
+        rt_->CreateSolidColorBrush(Rgba(51, 65, 85), sep_brush.ReleaseAndGetAddressOf());
+        if (sep_brush) {
+            const float sep_y = toolbar_above_
+                ? (static_cast<float>(kFramePadPx) + tb_h + style_h)
+                : style_y;
+            rt_->DrawLine(
+                D2D1::Point2F(static_cast<float>(kFramePadPx), sep_y),
+                D2D1::Point2F(static_cast<float>(rt_w_ - kFramePadPx), sep_y),
+                sep_brush.Get(), 1.0f);
+        }
     }
-    RenderToolbar(rt_.Get(), tb_y, static_cast<float>(rt_w_), tb_h);
 
+    const float img_area_top = (toolbar_visible_ && toolbar_above_)
+        ? (static_cast<float>(kFramePadPx) + tb_h + style_h)
+        : static_cast<float>(kFramePadPx);
+    const float img_area_bottom = (toolbar_visible_ && !toolbar_above_)
+        ? style_y
+        : static_cast<float>(rt_h_ - kFramePadPx);
     const D2D1_RECT_F area_rc = D2D1::RectF(
-        static_cast<float>(kFramePadPx), static_cast<float>(kFramePadPx),
-        static_cast<float>(rt_w_ - kFramePadPx), style_y);
+        static_cast<float>(kFramePadPx), img_area_top,
+        static_cast<float>(rt_w_ - kFramePadPx), img_area_bottom);
     if (status_visible_ && !status_text_.empty()) {
         RenderStatusPill(rt_.Get(), area_rc);
     }
-    if (hover_btn_ != ToolbarBtn::kNone) {
+    if (toolbar_visible_ && hover_btn_ != ToolbarBtn::kNone) {
         RenderHoverTooltip(rt_.Get(), area_rc);
     }
 
@@ -539,19 +588,14 @@ void LiveStickyWindow::RenderStyleBar(ID2D1RenderTarget* rt, float top_px, float
 }
 
 void LiveStickyWindow::RenderToolbar(ID2D1RenderTarget* rt, float top_px, float width_px, float height_px) noexcept {
-    // Low-presence auto-fade when pointer leaves and no interactive mode is active
-    const bool active_chrome = mouse_inside_ || active_tool_ != AnnotationTool::kNone || live_text_active_ || inline_edit_.IsValid();
-    const float fg_alpha = active_chrome ? 1.0f : 0.46f;
-    const float btn_alpha = active_chrome ? 1.0f : 0.45f;
-
     ComPtr<ID2D1SolidColorBrush> bar_bg, btn_bg, btn_hover, btn_active, btn_copy, fg_on, fg_dim;
     rt->CreateSolidColorBrush(Rgba(15, 23, 42), bar_bg.ReleaseAndGetAddressOf());
-    rt->CreateSolidColorBrush(Rgba(30, 41, 59, btn_alpha), btn_bg.ReleaseAndGetAddressOf());
+    rt->CreateSolidColorBrush(Rgba(30, 41, 59), btn_bg.ReleaseAndGetAddressOf());
     rt->CreateSolidColorBrush(Rgba(51, 65, 85), btn_hover.ReleaseAndGetAddressOf());
     rt->CreateSolidColorBrush(Rgba(37, 99, 235), btn_active.ReleaseAndGetAddressOf());  // Restrained Cobalt Blue
-    rt->CreateSolidColorBrush(Rgba(29, 78, 216, active_chrome ? 1.0f : 0.60f), btn_copy.ReleaseAndGetAddressOf());
-    rt->CreateSolidColorBrush(Rgba(241, 245, 249, fg_alpha), fg_on.ReleaseAndGetAddressOf());
-    rt->CreateSolidColorBrush(Rgba(100, 116, 139, fg_alpha), fg_dim.ReleaseAndGetAddressOf());
+    rt->CreateSolidColorBrush(Rgba(29, 78, 216), btn_copy.ReleaseAndGetAddressOf());
+    rt->CreateSolidColorBrush(Rgba(241, 245, 249), fg_on.ReleaseAndGetAddressOf());
+    rt->CreateSolidColorBrush(Rgba(100, 116, 139), fg_dim.ReleaseAndGetAddressOf());
     if (bar_bg) {
         rt->FillRectangle(D2D1::RectF(0.0f, top_px, width_px, top_px + height_px), bar_bg.Get());
     }
@@ -611,9 +655,16 @@ void LiveStickyWindow::RenderHoverTooltip(ID2D1RenderTarget* rt, const D2D1_RECT
                                   ScaleDip(static_cast<float>(tlen) * 9.5f + 18.0f));
     const float pill_h = ScaleDip(22.0f);
     const float cx = (area_rect.left + area_rect.right) * 0.5f;
-    const float bot = area_rect.bottom - 4.0f;
-    D2D1_RECT_F pr = D2D1::RectF(cx - pill_w * 0.5f, std::max(area_rect.top + 2.0f, bot - pill_h),
-                                 cx + pill_w * 0.5f, bot);
+    D2D1_RECT_F pr{};
+    if (toolbar_above_) {
+        const float top = area_rect.top + 4.0f;
+        pr = D2D1::RectF(cx - pill_w * 0.5f, top,
+                         cx + pill_w * 0.5f, std::min(area_rect.bottom - 2.0f, top + pill_h));
+    } else {
+        const float bot = area_rect.bottom - 4.0f;
+        pr = D2D1::RectF(cx - pill_w * 0.5f, std::max(area_rect.top + 2.0f, bot - pill_h),
+                         cx + pill_w * 0.5f, bot);
+    }
 
     ComPtr<ID2D1SolidColorBrush> bg, fg;
     rt->CreateSolidColorBrush(Rgba(15, 23, 42, 0.90f), bg.ReleaseAndGetAddressOf());
@@ -638,8 +689,16 @@ void LiveStickyWindow::RenderStatusPill(ID2D1RenderTarget* rt, const D2D1_RECT_F
                                   ScaleDip(static_cast<float>(status_text_.size()) * 9.5f + 28.0f));
     const float pill_h = ScaleDip(28.0f);
     const float cx = (area_rect.left + area_rect.right) * 0.5f;
-    D2D1_RECT_F pr = D2D1::RectF(cx - pill_w * 0.5f, area_rect.top + 8.0f,
-                                 cx + pill_w * 0.5f, area_rect.top + 8.0f + pill_h);
+    D2D1_RECT_F pr{};
+    if (toolbar_above_) {
+        const float bot = area_rect.bottom - 8.0f;
+        pr = D2D1::RectF(cx - pill_w * 0.5f, std::max(area_rect.top + 4.0f, bot - pill_h),
+                         cx + pill_w * 0.5f, bot);
+    } else {
+        const float top = area_rect.top + 8.0f;
+        pr = D2D1::RectF(cx - pill_w * 0.5f, top,
+                         cx + pill_w * 0.5f, std::min(area_rect.bottom - 4.0f, top + pill_h));
+    }
 
     ComPtr<ID2D1SolidColorBrush> bg, fg;
     rt->CreateSolidColorBrush(Rgba(15, 23, 42, 0.90f), bg.ReleaseAndGetAddressOf());

@@ -67,6 +67,24 @@ struct TranslationParagraph {
     StickyRgb fg_color{15, 23, 42};
 };
 
+struct StickyChromePlacement {
+    PhysicalRect window_bounds;
+    int32_t image_offset_x = 0;  // Client X offset where the screenshot image begins
+    int32_t image_offset_y = 0;  // Client Y offset where the screenshot image begins
+    bool toolbar_above = false;  // True when toolbar flips above image near bottom screen edge
+};
+
+// Computes anchored sticky window screen bounds so expanding/collapsing the hover toolbar
+// keeps the pinned screenshot image stationary on screen without jumping.
+StickyChromePlacement ComputeAnchoredStickyPlacement(
+    const PhysicalRect& image_screen_rect,
+    const PhysicalRect& work_area,
+    int32_t frame_pad_px,
+    int32_t min_window_width_px,
+    int32_t toolbar_height_px,
+    int32_t style_bar_height_px,
+    bool toolbar_visible) noexcept;
+
 // Sorts OCR lines into reading order and ensures every line has word-level spans.
 void NormalizeOcrDocument(OcrDocument& doc);
 

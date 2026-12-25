@@ -211,19 +211,32 @@ void LiveStickyWindow::RenderAnnotationsLayer(ID2D1RenderTarget* rt, const D2D1_
 
 void LiveStickyWindow::SetActiveAnnotationTool(AnnotationTool tool) noexcept {
     CommitInlineTextInput();
+    const PhysicalRect img_scr = CurrentImageScreenRect();
     const bool was_annot = (active_tool_ != AnnotationTool::kNone);
+    const bool was_tb = toolbar_visible_;
     active_tool_ = (active_tool_ == tool) ? AnnotationTool::kNone : tool;
     if (active_tool_ != AnnotationTool::kNone) {
         live_text_active_ = false;
         selection_.Clear();
     }
     const bool now_annot = (active_tool_ != AnnotationTool::kNone);
-    if (was_annot != now_annot) {
-        ResizeWindowForLayout(
-            static_cast<int32_t>(std::lround(static_cast<double>(img_w_) * scale_)),
-            static_cast<int32_t>(std::lround(static_cast<double>(img_h_) * scale_)));
+    const bool want_tb = mouse_inside_ || IsToolbarForcedVisible();
+    toolbar_visible_ = want_tb;
+    if (!toolbar_visible_) {
+        hover_btn_ = ToolbarBtn::kNone;
+        toolbar_above_ = false;
+        toolbar_hits_.clear();
+    }
+    if (hwnd_.IsValid()) {
+        ::KillTimer(hwnd_.Get(), kTimerToolbarHideId);
+    }
+    if (was_annot != now_annot || was_tb != toolbar_visible_) {
+        ApplyAnchoredImageRect(img_scr);
     } else {
         Render();
+    }
+    if (toolbar_visible_ && !IsToolbarForcedVisible()) {
+        ScheduleToolbarHideIfIdle(mouse_inside_ ? kToolbarIdleHideDelayMs : kToolbarHideDelayMs);
     }
 }
 
@@ -358,6 +371,7 @@ void LiveStickyWindow::CommitInlineTextInput() noexcept {
     inline_edit_.Reset();
     inline_edit_font_.Reset();
     Render();
+    SyncMouseInsideFromCursor();
 }
 
 void LiveStickyWindow::CancelInlineTextInput() noexcept {
@@ -372,6 +386,7 @@ void LiveStickyWindow::CancelInlineTextInput() noexcept {
     inline_edit_.Reset();
     inline_edit_font_.Reset();
     Render();
+    SyncMouseInsideFromCursor();
 }
 
 void LiveStickyWindow::InvalidateOcrState() noexcept {
@@ -384,6 +399,7 @@ void LiveStickyWindow::InvalidateOcrState() noexcept {
     live_text_active_ = false;
     selection_.Clear();
     ocr_doc_.lines.clear();
+    ScheduleToolbarHideIfIdle();
 }
 
 void LiveStickyWindow::SyncPrivacyRedactionToHistory() noexcept {
@@ -559,6 +575,9 @@ void LiveStickyWindow::SaveAnnotatedImageToPngFile() noexcept {
                 ShowBannerStatus(Utf8ToWideLossy(save_st.message), 2800);
             }
         }
+    }
+    if (alive && *alive) {
+        SyncMouseInsideFromCursor();
     }
 }
 

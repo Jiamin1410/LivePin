@@ -160,7 +160,71 @@ void TestStickyClipboardAndLifecycleZeroLeak() {
     LP_EXPECT_TRUE(::GetWindowRect(narrow_win.Hwnd(), &nrc) != FALSE);
     const int narrow_win_w = nrc.right - nrc.left;
     LP_EXPECT_EQ(narrow_win_w, 180 + 2 * 2);  // Exact image width + 2px border on each side
+    LP_EXPECT_TRUE(narrow_win.IsToolbarVisible());  // Starts visible right after capture
     narrow_win.Destroy();
+
+    // 3b. Post-capture idle auto-hide + hover re-reveal + anti-bounce suppression
+    {
+        livepin::LiveStickyWindow hover_win;
+        livepin::StickyCreateOptions hopt{};
+        hopt.session_id = 1099;
+        hopt.source_rect = {160, 140, 260, 140};
+        hopt.image_width = 260;
+        hopt.image_height = 140;
+        hopt.bgra_pixels.assign(260u * 140u * 4u, 220u);
+        LP_EXPECT_TRUE(hover_win.Create(hi, &d2d, ocr, std::move(hopt), nullptr).ok());
+        PumpMessages();
+
+        // Starts visible right after capture so user can act immediately
+        RECT rc_initial{};
+        LP_EXPECT_TRUE(::GetWindowRect(hover_win.Hwnd(), &rc_initial) != FALSE);
+        LP_EXPECT_TRUE(hover_win.IsToolbarVisible());
+        LP_EXPECT_FALSE(hover_win.IsToolbarAbove());
+        LP_EXPECT_EQ(rc_initial.right - rc_initial.left, 260 + 4);
+        LP_EXPECT_TRUE((rc_initial.bottom - rc_initial.top) > (140 + 4));
+
+        // After post-capture idle timer fires -> toolbar vanishes, image stays pixel-locked
+        ::SendMessageW(hover_win.Hwnd(), WM_TIMER, livepin::LiveStickyWindow::kTimerToolbarHideId, 0);
+        RECT rc_idle{};
+        LP_EXPECT_TRUE(::GetWindowRect(hover_win.Hwnd(), &rc_idle) != FALSE);
+        LP_EXPECT_FALSE(hover_win.IsToolbarVisible());
+        LP_EXPECT_EQ(rc_idle.left, rc_initial.left);
+        LP_EXPECT_EQ(rc_idle.top, rc_initial.top);
+        LP_EXPECT_EQ(rc_idle.right - rc_idle.left, 260 + 4);
+        LP_EXPECT_EQ(rc_idle.bottom - rc_idle.top, 140 + 4);
+
+        // Mouse enters image -> toolbar immediately re-expands with zero image jump
+        ::SendMessageW(hover_win.Hwnd(), WM_MOUSEMOVE, 0, MAKELPARAM(40, 40));
+        RECT rc_hover{};
+        LP_EXPECT_TRUE(::GetWindowRect(hover_win.Hwnd(), &rc_hover) != FALSE);
+        LP_EXPECT_TRUE(hover_win.IsToolbarVisible());
+        LP_EXPECT_EQ(rc_hover.left, rc_idle.left);
+        LP_EXPECT_EQ(rc_hover.top, rc_idle.top);
+        LP_EXPECT_TRUE((rc_hover.bottom - rc_hover.top) > (rc_idle.bottom - rc_idle.top));
+
+        // Resting motionless on image until idle timer fires -> auto-hides AND suppresses synthetic same-pixel move
+        ::SendMessageW(hover_win.Hwnd(), WM_TIMER, livepin::LiveStickyWindow::kTimerToolbarHideId, 0);
+        LP_EXPECT_FALSE(hover_win.IsToolbarVisible());
+        ::SendMessageW(hover_win.Hwnd(), WM_MOUSEMOVE, 0, MAKELPARAM(40, 40));
+        LP_EXPECT_FALSE(hover_win.IsToolbarVisible());  // Same-pixel OS post-resize move must NOT bounce toolbar back
+
+        // Real mouse move on image -> toolbar pops right back up
+        ::SendMessageW(hover_win.Hwnd(), WM_MOUSEMOVE, 0, MAKELPARAM(64, 48));
+        LP_EXPECT_TRUE(hover_win.IsToolbarVisible());
+
+        // Mouse leave + short grace timer -> collapses cleanly back to pure image bounds
+        ::SendMessageW(hover_win.Hwnd(), WM_MOUSELEAVE, 0, 0);
+        LP_EXPECT_TRUE(hover_win.IsToolbarVisible());
+        ::SendMessageW(hover_win.Hwnd(), WM_TIMER, livepin::LiveStickyWindow::kTimerToolbarHideId, 0);
+        RECT rc_collapsed{};
+        LP_EXPECT_TRUE(::GetWindowRect(hover_win.Hwnd(), &rc_collapsed) != FALSE);
+        LP_EXPECT_FALSE(hover_win.IsToolbarVisible());
+        LP_EXPECT_EQ(rc_collapsed.left, rc_idle.left);
+        LP_EXPECT_EQ(rc_collapsed.top, rc_idle.top);
+        LP_EXPECT_EQ(rc_collapsed.right - rc_collapsed.left, 260 + 4);
+        LP_EXPECT_EQ(rc_collapsed.bottom - rc_collapsed.top, 140 + 4);
+        hover_win.Destroy();
+    }
 
     // 4. Stress test: trigger OCR and immediately destroy window without waiting (must never UAF)
     for (int i = 0; i < 6; ++i) {

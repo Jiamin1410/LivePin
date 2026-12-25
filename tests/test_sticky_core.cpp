@@ -397,6 +397,53 @@ void TestPrivacyRedactionAndHistorySync() {
     LP_EXPECT_EQ(store.TotalBytes(), static_cast<size_t>(W) * static_cast<size_t>(H) * 4u);
 }
 
+void TestAnchoredStickyToolbarPlacement() {
+    const livepin::PhysicalRect wa{0, 0, 1920, 1040};
+    const int32_t pad = 2;
+    const int32_t min_w = 104;
+    const int32_t tb_h = 34;
+
+    // 1. Idle (toolbar hidden): exact pure-image bounds, zero toolbar padding
+    const livepin::PhysicalRect mid_img{400, 300, 240, 160};
+    const auto hidden = livepin::ComputeAnchoredStickyPlacement(mid_img, wa, pad, min_w, tb_h, 0, false);
+    LP_EXPECT_FALSE(hidden.toolbar_above);
+    LP_EXPECT_EQ(hidden.window_bounds.x, 398);
+    LP_EXPECT_EQ(hidden.window_bounds.y, 298);
+    LP_EXPECT_EQ(hidden.window_bounds.width, 244);
+    LP_EXPECT_EQ(hidden.window_bounds.height, 164);
+    LP_EXPECT_EQ(hidden.window_bounds.x + hidden.image_offset_x, mid_img.x);
+    LP_EXPECT_EQ(hidden.window_bounds.y + hidden.image_offset_y, mid_img.y);
+
+    // 2. Hover in middle of screen: expands downward, image screen origin stays 100% locked
+    const auto shown_below = livepin::ComputeAnchoredStickyPlacement(mid_img, wa, pad, min_w, tb_h, 0, true);
+    LP_EXPECT_FALSE(shown_below.toolbar_above);
+    LP_EXPECT_EQ(shown_below.window_bounds.x, 398);
+    LP_EXPECT_EQ(shown_below.window_bounds.y, 298);
+    LP_EXPECT_EQ(shown_below.window_bounds.width, 244);
+    LP_EXPECT_EQ(shown_below.window_bounds.height, 164 + tb_h);
+    LP_EXPECT_EQ(shown_below.window_bounds.x + shown_below.image_offset_x, mid_img.x);
+    LP_EXPECT_EQ(shown_below.window_bounds.y + shown_below.image_offset_y, mid_img.y);
+
+    // 3. Hover near bottom taskbar edge: automatically flips toolbar ABOVE image, image screen origin stays 100% locked
+    const livepin::PhysicalRect bottom_img{400, 860, 240, 170};  // Bottom = 1030, only 8px below
+    const auto shown_above = livepin::ComputeAnchoredStickyPlacement(bottom_img, wa, pad, min_w, tb_h, 28, true);
+    LP_EXPECT_TRUE(shown_above.toolbar_above);
+    LP_EXPECT_EQ(shown_above.window_bounds.height, 174 + tb_h + 28);
+    LP_EXPECT_EQ(shown_above.window_bounds.Bottom(), bottom_img.Bottom() + pad);
+    LP_EXPECT_EQ(shown_above.window_bounds.x + shown_above.image_offset_x, bottom_img.x);
+    LP_EXPECT_EQ(shown_above.window_bounds.y + shown_above.image_offset_y, bottom_img.y);
+
+    // 4. Tiny narrow screenshot (< min_w) keeps exact small bounds when hidden and centers cleanly when shown
+    const livepin::PhysicalRect tiny_img{500, 300, 48, 36};
+    const auto tiny_hidden = livepin::ComputeAnchoredStickyPlacement(tiny_img, wa, pad, min_w, tb_h, 0, false);
+    LP_EXPECT_EQ(tiny_hidden.window_bounds.width, 52);
+    LP_EXPECT_EQ(tiny_hidden.window_bounds.height, 40);
+    const auto tiny_shown = livepin::ComputeAnchoredStickyPlacement(tiny_img, wa, pad, min_w, tb_h, 0, true);
+    LP_EXPECT_EQ(tiny_shown.window_bounds.width, min_w);
+    LP_EXPECT_EQ(tiny_shown.window_bounds.x + tiny_shown.image_offset_x, tiny_img.x);
+    LP_EXPECT_EQ(tiny_shown.window_bounds.y + tiny_shown.image_offset_y, tiny_img.y);
+}
+
 }  // namespace
 
 int main() {
@@ -407,5 +454,6 @@ int main() {
     TestVectorAnnotationModelAndUndoRedo();
     TestRecentCaptureStoreBudgetsAndEviction();
     TestPrivacyRedactionAndHistorySync();
+    TestAnchoredStickyToolbarPlacement();
     return livepin_test::FinalizeSuite("test_sticky_core");
 }

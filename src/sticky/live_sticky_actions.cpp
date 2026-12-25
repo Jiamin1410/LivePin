@@ -12,8 +12,6 @@
 namespace livepin {
 namespace {
 
-constexpr UINT_PTR kTimerStatusHideId = 0x5601;
-
 PhysicalRect QueryRectPx(HWND hwnd) noexcept {
     RECT rc{};
     if (hwnd != nullptr && ::IsWindow(hwnd) && ::GetWindowRect(hwnd, &rc)) {
@@ -30,6 +28,9 @@ void LiveStickyWindow::TriggerTextExtraction() noexcept {
             ShowBannerStatus(Tr(L"\u672A\u5728\u8D34\u7EB8\u4E2D\u68C0\u6D4B\u5230\u6587\u5B57", L"No text detected"));
         } else {
             live_text_active_ = true;
+            if (!toolbar_visible_) {
+                SetToolbarVisible(true);
+            }
             ShowBannerStatus(Tr(L"\u5DF2\u5F00\u542F\u6587\u5B57\u5212\u9009\uFF0C\u62D6\u52A8\u9009\u4E2D\u540E Ctrl+C \u590D\u5236", L"OCR active: drag to select text, Ctrl+C to copy"), 2000);
         }
         return;
@@ -116,7 +117,11 @@ void LiveStickyWindow::SelectAllOcrText() noexcept {
     live_text_active_ = true;
     selection_.anchor = TextCaret{0, 0};
     selection_.focus = TextCaret{static_cast<int32_t>(ocr_doc_.lines.size() - 1), 100000};
-    Render();
+    if (!toolbar_visible_) {
+        SetToolbarVisible(true);
+    } else {
+        Render();
+    }
 }
 
 void LiveStickyWindow::ShowBannerStatus(std::wstring text, UINT duration_ms) noexcept {
@@ -137,23 +142,122 @@ void LiveStickyWindow::ApplyWindowOpacity() noexcept {
     ::UpdateLayeredWindow(hwnd_.Get(), nullptr, nullptr, nullptr, nullptr, nullptr, 0, &bf, ULW_ALPHA);
 }
 
+bool LiveStickyWindow::IsToolbarForcedVisible() const noexcept {
+    return active_tool_ != AnnotationTool::kNone ||
+           live_text_active_ ||
+           inline_edit_.IsValid() ||
+           drawing_annotation_ ||
+           selecting_text_ ||
+           ocr_running_;
+}
+
+PhysicalRect LiveStickyWindow::CurrentImageScreenRect() const noexcept {
+    const PhysicalRect cur = QueryRectPx(hwnd_.Get());
+    if (cur.IsEmpty()) {
+        return PhysicalRect{};
+    }
+    D2D1_RECT_F img_rc{};
+    ComputeLayoutMetrics(&img_rc, nullptr, nullptr, nullptr, nullptr);
+    const int32_t ix = cur.x + static_cast<int32_t>(std::lround(img_rc.left));
+    const int32_t iy = cur.y + static_cast<int32_t>(std::lround(img_rc.top));
+    const int32_t iw = std::max<int32_t>(1, static_cast<int32_t>(std::lround(img_rc.right - img_rc.left)));
+    const int32_t ih = std::max<int32_t>(1, static_cast<int32_t>(std::lround(img_rc.bottom - img_rc.top)));
+    return PhysicalRect{ix, iy, iw, ih};
+}
+
+void LiveStickyWindow::ApplyAnchoredImageRect(const PhysicalRect& img_scr) noexcept {
+    if (!hwnd_.IsValid() || img_scr.IsEmpty()) return;
+    const int32_t min_w = toolbar_visible_ ? static_cast<int32_t>(std::lround(ScaleDip(104.0f))) : 16;
+    const int32_t win_w = std::max(min_w, img_scr.width + kFramePadPx * 2);
+    const int32_t tb_h = toolbar_visible_ ? ComputeToolbarHeightPx(win_w) : 0;
+    const int32_t st_h = toolbar_visible_ ? ComputeStyleBarHeightPx(win_w) : 0;
+    const StickyChromePlacement placed = ComputeAnchoredStickyPlacement(
+        img_scr,
+        CurrentMonitorWorkArea(),
+        kFramePadPx,
+        min_w,
+        tb_h,
+        st_h,
+        toolbar_visible_);
+    toolbar_above_ = placed.toolbar_above;
+    // Atomic position + size + pixel commit via UpdateLayeredWindow -> 0% resize flicker!
+    Render(&placed.window_bounds);
+}
+
+void LiveStickyWindow::SetToolbarVisible(bool visible) noexcept {
+    if (!hwnd_.IsValid()) return;
+    if (!visible && IsToolbarForcedVisible()) return;
+    if (toolbar_visible_ == visible) return;
+
+    // Capture exact image screen rect BEFORE toggling toolbar_visible_ / toolbar_above_.
+    const PhysicalRect img_scr = CurrentImageScreenRect();
+    ::KillTimer(hwnd_.Get(), kTimerToolbarHideId);
+    toolbar_visible_ = visible;
+    if (!visible) {
+        hover_btn_ = ToolbarBtn::kNone;
+        toolbar_above_ = false;
+        toolbar_hits_.clear();
+    }
+    ApplyAnchoredImageRect(img_scr);
+}
+
+void LiveStickyWindow::HideToolbarFromTimer() noexcept {
+    if (!hwnd_.IsValid()) return;
+    if (!toolbar_visible_ || IsToolbarForcedVisible() || dragging_window_ || hover_btn_ != ToolbarBtn::kNone) {
+        return;
+    }
+    const bool was_inside = mouse_inside_;
+    const PhysicalRect before_rc = QueryRectPx(hwnd_.Get());
+    POINT cur_scr{};
+    const bool has_scr = (::GetCursorPos(&cur_scr) != FALSE);
+
+    mouse_inside_ = false;
+    hover_btn_ = ToolbarBtn::kNone;
+    SetToolbarVisible(false);
+
+    if (was_inside) {
+        const PhysicalRect after_rc = QueryRectPx(hwnd_.Get());
+        suppress_same_pos_reveal_ = true;
+        suppressed_screen_pt_ = has_scr ? cur_scr : POINT{};
+        suppressed_client_pt_ = POINT{
+            last_mouse_client_pt_.x + (before_rc.x - after_rc.x),
+            last_mouse_client_pt_.y + (before_rc.y - after_rc.y)};
+    } else {
+        suppress_same_pos_reveal_ = false;
+    }
+}
+
+void LiveStickyWindow::ScheduleToolbarHideIfIdle(UINT delay_ms) noexcept {
+    if (!hwnd_.IsValid()) return;
+    if (toolbar_visible_ && !IsToolbarForcedVisible() && !dragging_window_ && hover_btn_ == ToolbarBtn::kNone) {
+        ::SetTimer(hwnd_.Get(), kTimerToolbarHideId, delay_ms, nullptr);
+    }
+}
+
+void LiveStickyWindow::SyncMouseInsideFromCursor() noexcept {
+    if (!hwnd_.IsValid()) return;
+    POINT pt{};
+    RECT rc{};
+    if (!::GetCursorPos(&pt) || !::GetWindowRect(hwnd_.Get(), &rc)) return;
+    if (::PtInRect(&rc, pt) == FALSE) {
+        mouse_inside_ = false;
+        hover_btn_ = ToolbarBtn::kNone;
+        ScheduleToolbarHideIfIdle(kToolbarHideDelayMs);
+    } else {
+        ScheduleToolbarHideIfIdle(kToolbarIdleHideDelayMs);
+    }
+}
+
 void LiveStickyWindow::ResizeWindowForLayout(int32_t target_img_w, int32_t target_img_h) noexcept {
     if (!hwnd_.IsValid()) return;
-    const PhysicalRect cur = QueryRectPx(hwnd_.Get());
-    const int32_t min_w = static_cast<int32_t>(std::lround(ScaleDip(104.0f)));
-    const int32_t nw = std::max(min_w, target_img_w + kFramePadPx * 2);
-    const int32_t tb_h = ComputeToolbarHeightPx(nw);
-    const int32_t st_h = ComputeStyleBarHeightPx(nw);
-    const int32_t nh = std::max<int32_t>(64, target_img_h + kFramePadPx * 2 + tb_h + st_h);
-    const int32_t cx = cur.x + cur.width / 2;
-    const int32_t cy = cur.y + cur.height / 2;
-    PhysicalRect next{cx - nw / 2, cy - nh / 2, nw, nh};
-    const PhysicalRect wa = CurrentMonitorWorkArea();
-    if (!wa.IsEmpty() && next.width <= wa.width && next.height <= wa.height) {
-        next = ClampRectToBounds(next, wa);
-    }
-    // Atomic position + size + pixel commit via UpdateLayeredWindow -> 0% resize flicker!
-    Render(&next);
+    const PhysicalRect cur_img = CurrentImageScreenRect();
+    if (cur_img.IsEmpty()) return;
+    const int32_t cx = cur_img.x + cur_img.width / 2;
+    const int32_t cy = cur_img.y + cur_img.height / 2;
+    const int32_t nw = std::max<int32_t>(1, target_img_w);
+    const int32_t nh = std::max<int32_t>(1, target_img_h);
+    const PhysicalRect next_img{cx - nw / 2, cy - nh / 2, nw, nh};
+    ApplyAnchoredImageRect(next_img);
 }
 
 void LiveStickyWindow::ApplyZoomNotches(int notches) noexcept {

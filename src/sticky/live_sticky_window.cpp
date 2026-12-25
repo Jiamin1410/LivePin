@@ -15,7 +15,6 @@ namespace livepin {
 namespace {
 
 constexpr wchar_t kStickyWindowClass[] = L"LivePin.LiveStickyWindow.v1";
-constexpr UINT_PTR kTimerStatusHideId = 0x5601;
 
 PhysicalRect QueryRectPx(HWND hwnd) noexcept {
     RECT rc{};
@@ -80,22 +79,33 @@ Status LiveStickyWindow::Create(
     annotations_.Clear();
     ocr_ready_ = false;
     ocr_running_ = false;
+    live_text_active_ = false;
+    selection_.Clear();
     active_ocr_job_.reset();
+    mouse_inside_ = false;
+    toolbar_visible_ = true;
+    toolbar_above_ = false;
+    suppress_same_pos_reveal_ = false;
+    last_mouse_client_pt_ = POINT{};
+    suppressed_client_pt_ = POINT{};
+    suppressed_screen_pt_ = POINT{};
+    hover_btn_ = ToolbarBtn::kNone;
+    toolbar_hits_.clear();
 
     const auto monitors = EnumerateDisplayMonitors();
     const int mi = FindMonitorIndexForRect(options.source_rect, monitors.data(), monitors.size());
     dpi_ = (mi >= 0) ? monitors[static_cast<size_t>(mi)].dpi_x : QuerySystemDpi();
     const PhysicalRect wa = (mi >= 0) ? monitors[static_cast<size_t>(mi)].work_area : PhysicalRect{};
 
+    // Show toolbar right after capture for quick follow-up actions, then auto-hide after idle period.
     const int32_t min_w = static_cast<int32_t>(std::lround(ScaleDip(104.0f)));
-    const int32_t win_w = std::max(min_w, img_w_ + kFramePadPx * 2);
-    const int32_t tb_h = ComputeToolbarHeightPx(win_w);
-    const int32_t win_h = std::max<int32_t>(64, img_h_ + kFramePadPx * 2 + tb_h);
-
-    PhysicalRect bounds{options.source_rect.x - kFramePadPx + 14, options.source_rect.y - kFramePadPx + 14, win_w, win_h};
-    if (!wa.IsEmpty() && bounds.width <= wa.width && bounds.height <= wa.height) {
-        bounds = ClampRectToBounds(bounds, wa);
-    }
+    const int32_t init_w = std::max(min_w, img_w_ + kFramePadPx * 2);
+    const int32_t tb_h = ComputeToolbarHeightPx(init_w);
+    const PhysicalRect initial_img{options.source_rect.x + 14, options.source_rect.y + 14, img_w_, img_h_};
+    const StickyChromePlacement placed = ComputeAnchoredStickyPlacement(
+        initial_img, wa, kFramePadPx, min_w, tb_h, 0, true);
+    toolbar_above_ = placed.toolbar_above;
+    const PhysicalRect bounds = placed.window_bounds;
 
     HWND hwnd = ::CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
@@ -113,6 +123,7 @@ Status LiveStickyWindow::Create(
     ::DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &disable_trans, sizeof(disable_trans));
     Render(&bounds);
     ::ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    ::SetTimer(hwnd, kTimerToolbarHideId, kToolbarIdleHideDelayMs, nullptr);
     return Status::Ok();
 }
 
@@ -139,18 +150,31 @@ void LiveStickyWindow::Destroy() noexcept {
     JoinWorkers();
     if (hwnd_.IsValid()) {
         ::KillTimer(hwnd_.Get(), kTimerStatusHideId);
+        ::KillTimer(hwnd_.Get(), kTimerToolbarHideId);
     }
     DiscardRenderTarget();
     hwnd_.Reset();
     dragging_window_ = false;
     selecting_text_ = false;
     drawing_annotation_ = false;
+    mouse_inside_ = false;
+    toolbar_visible_ = false;
+    toolbar_above_ = false;
+    suppress_same_pos_reveal_ = false;
+    hover_btn_ = ToolbarBtn::kNone;
+    toolbar_hits_.clear();
 }
 
 void LiveStickyWindow::SetHiddenByBossKey(bool hidden) noexcept {
     if (!hwnd_.IsValid()) return;
     if (hidden) {
         CommitInlineTextInput();
+        ::KillTimer(hwnd_.Get(), kTimerToolbarHideId);
+        mouse_inside_ = false;
+        hover_btn_ = ToolbarBtn::kNone;
+        if (toolbar_visible_ && !IsToolbarForcedVisible()) {
+            SetToolbarVisible(false);
+        }
         ::ShowWindow(hwnd_.Get(), SW_HIDE);
     } else {
         ::ShowWindow(hwnd_.Get(), SW_SHOWNOACTIVATE);
@@ -188,12 +212,18 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
                 Render();
                 return 0;
             }
+            if (wparam == kTimerToolbarHideId) {
+                ::KillTimer(hwnd, kTimerToolbarHideId);
+                HideToolbarFromTimer();
+                return 0;
+            }
             break;
 
         case kMsgOcrCompleted: {
             ocr_running_ = false;
             std::shared_ptr<OcrJobState> job = active_ocr_job_;
             if (!job || job->cancelled.load(std::memory_order_acquire)) {
+                ScheduleToolbarHideIfIdle();
                 return 0;
             }
             Result<OcrDocument> res = Result<OcrDocument>::Err(ErrorCode::kNotFound, "");
@@ -207,8 +237,12 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
                 ocr_ready_ = true;
                 if (ocr_doc_.Empty()) {
                     ShowBannerStatus(Tr(L"\u672A\u5728\u8D34\u7EB8\u4E2D\u68C0\u6D4B\u5230\u6587\u5B57", L"No text detected"));
+                    ScheduleToolbarHideIfIdle();
                 } else {
                     live_text_active_ = true;
+                    if (!toolbar_visible_) {
+                        SetToolbarVisible(true);
+                    }
                     wchar_t msg_buf[96]{};
                     std::swprintf(
                         msg_buf, 96,
@@ -219,6 +253,7 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
                 }
             } else {
                 ShowBannerStatus(Utf8ToWideLossy(res.status().message), 3000);
+                ScheduleToolbarHideIfIdle();
             }
             return 0;
         }
@@ -248,6 +283,7 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
             break;
 
         case WM_LBUTTONDOWN: {
+            ::KillTimer(hwnd, kTimerToolbarHideId);
             ::SetFocus(hwnd);
             CommitInlineTextInput();
             POINT pt{static_cast<int16_t>(LOWORD(lparam)), static_cast<int16_t>(HIWORD(lparam))};
@@ -304,6 +340,20 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
         }
 
         case WM_MOUSEMOVE: {
+            POINT pt{static_cast<int16_t>(LOWORD(lparam)), static_cast<int16_t>(HIWORD(lparam))};
+            if (suppress_same_pos_reveal_) {
+                POINT cur_scr{};
+                const bool same_scr = (::GetCursorPos(&cur_scr) != FALSE) &&
+                                      cur_scr.x == suppressed_screen_pt_.x &&
+                                      cur_scr.y == suppressed_screen_pt_.y;
+                const bool same_client = (pt.x == suppressed_client_pt_.x && pt.y == suppressed_client_pt_.y);
+                if (same_scr && same_client) {
+                    return 0;
+                }
+                suppress_same_pos_reveal_ = false;
+            }
+            last_mouse_client_pt_ = pt;
+            ::KillTimer(hwnd, kTimerToolbarHideId);
             if (!mouse_inside_) {
                 mouse_inside_ = true;
                 TRACKMOUSEEVENT tme{};
@@ -311,9 +361,17 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
                 tme.dwFlags = TME_LEAVE;
                 tme.hwndTrack = hwnd;
                 ::TrackMouseEvent(&tme);
-                Render();
+                if (!dragging_window_ && !toolbar_visible_) {
+                    const PhysicalRect before_rc = QueryRectPx(hwnd);
+                    SetToolbarVisible(true);
+                    const PhysicalRect after_rc = QueryRectPx(hwnd);
+                    pt.x += (before_rc.x - after_rc.x);
+                    pt.y += (before_rc.y - after_rc.y);
+                    last_mouse_client_pt_ = pt;
+                } else {
+                    Render();
+                }
             }
-            POINT pt{static_cast<int16_t>(LOWORD(lparam)), static_cast<int16_t>(HIWORD(lparam))};
             if (drawing_annotation_) {
                 float ix = 0.0f, iy = 0.0f;
                 (void)ScreenToImageCoords(pt.x, pt.y, &ix, &iy);
@@ -352,14 +410,27 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
                 hover_btn_ = hb;
                 Render();
             }
+            if (toolbar_visible_ && hover_btn_ == ToolbarBtn::kNone && !IsToolbarForcedVisible()) {
+                ::SetTimer(hwnd, kTimerToolbarHideId, kToolbarIdleHideDelayMs, nullptr);
+            }
             return 0;
         }
 
         case WM_MOUSELEAVE:
+            suppress_same_pos_reveal_ = false;
             if (mouse_inside_ || hover_btn_ != ToolbarBtn::kNone) {
                 mouse_inside_ = false;
                 hover_btn_ = ToolbarBtn::kNone;
+                ScheduleToolbarHideIfIdle(kToolbarHideDelayMs);
                 Render();
+            }
+            return 0;
+
+        case WM_CAPTURECHANGED:
+            if (reinterpret_cast<HWND>(lparam) != hwnd) {
+                dragging_window_ = false;
+                drawing_annotation_ = false;
+                selecting_text_ = false;
             }
             return 0;
 
@@ -384,6 +455,14 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
             if (dragging_window_) {
                 dragging_window_ = false;
                 if (::GetCapture() == hwnd) ::ReleaseCapture();
+                if (mouse_inside_) {
+                    if (!toolbar_visible_) {
+                        SetToolbarVisible(true);
+                    }
+                    ScheduleToolbarHideIfIdle(kToolbarIdleHideDelayMs);
+                } else {
+                    ScheduleToolbarHideIfIdle(kToolbarHideDelayMs);
+                }
                 return 0;
             }
             const ToolbarBtn btn = HitTestToolbar(pt);
@@ -406,6 +485,7 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
                     if (ocr_ready_ && live_text_active_) {
                         live_text_active_ = false;
                         selection_.Clear();
+                        ScheduleToolbarHideIfIdle();
                         Render();
                     } else {
                         TriggerTextExtraction();
@@ -464,6 +544,9 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
                 CommitInlineTextInput();
                 ApplyZoomNotches(notches);
             }
+            if (toolbar_visible_ && hover_btn_ == ToolbarBtn::kNone) {
+                ScheduleToolbarHideIfIdle(kToolbarIdleHideDelayMs);
+            }
             return 0;
         }
 
@@ -478,6 +561,16 @@ LRESULT LiveStickyWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPAR
                 }
                 if (active_tool_ != AnnotationTool::kNone) {
                     SetActiveAnnotationTool(AnnotationTool::kNone);
+                    return 0;
+                }
+                if (live_text_active_) {
+                    live_text_active_ = false;
+                    selection_.Clear();
+                    if (!mouse_inside_) {
+                        SetToolbarVisible(false);
+                    } else {
+                        Render();
+                    }
                     return 0;
                 }
                 if (on_close_) on_close_(session_id_, false);
