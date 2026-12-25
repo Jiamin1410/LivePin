@@ -4,6 +4,14 @@ All notable changes to **Project 001 (`LivePin`)** are documented in this file.
 
 ---
 
+## [1.7.4] — 2026-12-25 (Auto-Hide Sticky Toolbar with Zero-Jump Hover Reveal)
+
+### Changed
+- **Auto-Hide Sticky Toolbar (`LiveStickyWindow`)**: newly pinned screenshots now display the toolbar briefly for immediate follow-up actions, then automatically collapse into a pure borderless screenshot card after 2.5 seconds of inactivity (both post-capture and while resting motionless over the image) with zero image-position jump (`ComputeAnchoredStickyPlacement`).
+- **Smart Hover Re-Reveal & Edge Flip**: moving the cursor onto or across the pinned image immediately re-expands the toolbar outside the image—automatically flipping above the image when near the bottom taskbar—while pausing auto-hide whenever hovering a toolbar button or actively using annotation / OCR / text-edit modes, and collapsing quickly (180 ms grace delay) on mouse leave with same-pixel post-resize bounce suppression.
+
+---
+
 ## [1.7.3] — 2026-12-23 (Windows 10 Cross-Window PiP Anti-Recursion & Zero-Flicker Zoom)
 
 ### Fixed
